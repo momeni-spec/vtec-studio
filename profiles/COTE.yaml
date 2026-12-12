@@ -1,0 +1,48 @@
+# Station profile: everything that is specific to one station.
+# A new station = a copy of this file with its own values (v0.2 adds the characterisation steps a new station needs).
+site: COTE
+description: "COTE, Antarctica (Trimble NetR9, RINEX 2.11 / CRINEX 1, 30 s)"
+latitude_deg: -77.805903
+longitude_deg: 161.997812
+height_m: 1878.4
+magnetic_noon_ut: 22.0          # dipole MLT noon in UT (project finding)
+years_processed: [2024]         # years for which the frozen choices were derived
+known_activity:                 # disturbed days listed as 'activity' in the quality flags (P3_01 notebook values)
+  year: 2024
+  by_doy: {132: "G5 storm main phase (11 May)", 284: "storm (10 Oct, GFZ D2)"}
+
+# Where the data are. {data_root} is chosen in the program; every folder can also be changed there.
+# Patterns use {site} {site_lower} {yyyy} {yy} {doy} {mm}; [dD] etc. are wildcards as in Windows/Unix file search.
+data_items:
+  obs:
+    label: "RINEX observation files (one per day)"
+    folder: "{data_root}/observation"
+    patterns: ["{site_lower}{doy}0.{yy}[dDoO]*", "*{doy}0.{yy}[dDoO]*", "{site}*_{yyyy}{doy}0000_01D_*_MO.*"]
+    per: day
+  nav_gps:
+    label: "GPS broadcast navigation (one per day)"
+    folder: "{data_root}/navigation_brdc_gps"
+    patterns: ["*{doy}0.{yy}[nN]*", "brdc{doy}0.{yy}n*", "*_{yyyy}{doy}0000_01D_MN.*", "*_{yyyy}{doy}0000_01D_GN.*"]
+    alt_folders: ["{data_root}/navigation"]               # station copies coteDDD0.24n.gz
+    per: day
+  nav_glo:
+    label: "GLONASS broadcast navigation (one per day)"
+    folder: "{data_root}/navigation_glonass"
+    patterns: ["brdc{doy}0.{yy}g*", "*{doy}0.{yy}[gG]*", "*_{yyyy}{doy}0000_01D_MN.*", "*_{yyyy}{doy}0000_01D_RN.*"]
+    alt_folders: ["{data_root}/navigation_brdc_gps", "{data_root}/navigation"]
+    per: day
+  gim:
+    label: "CODE GIM (IONEX, one per day)"
+    folder: "{data_root}/GIM_{yyyy}"
+    patterns: ["COD0OPSFIN_{yyyy}{doy}0000_01D_01H_GIM.INX*", "codg{doy}0.{yy}i*"]
+    per: day
+  dcb_p1p2:
+    label: "CODE monthly P1-P2 DCB (one per month)"
+    folder: "{data_root}/DCB"
+    patterns: ["P1P2{yy}{mm}.DCB*", "P1P2{yy}{mm}_ALL.DCB*"]
+    per: month
+  dcb_p1c1:
+    label: "CODE monthly P1-C1 DCB (one per month)"
+    folder: "{data_root}/DCB"
+    patterns: ["P1C1{yy}{mm}.DCB*"]
+    per: month

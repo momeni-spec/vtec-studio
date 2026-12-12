@@ -1,0 +1,15 @@
+{
+  "title": "VTEC Studio: calibrated ionospheric TEC from any GNSS station",
+  "upload_type": "software",
+  "description": "Desktop application that turns the RINEX observation files of a single GNSS station (GPS and GLONASS) into calibrated slant and vertical total electron content, validates it against the CODE global ionosphere maps, and analyses irregularities (ROT/ROTI), geomagnetic storms and diurnal maxima. Every intermediate quantity is written, plotted and explained.",
+  "creators": [
+    {
+      "name": "Momeni, Mahdi",
+      "affiliation": "Shahrood University of Technology, Shahrood, Iran",
+      "orcid": "0000-0001-9681-8939"
+    }
+  ],
+  "license": "GPL-3.0-or-later",
+  "keywords": ["GNSS", "ionosphere", "total electron content", "VTEC", "TEC calibration", "differential code bias", "ROTI", "geomagnetic storms", "space weather", "RINEX"],
+  "access_right": "open"
+}

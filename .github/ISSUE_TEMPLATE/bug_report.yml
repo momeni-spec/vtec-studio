@@ -1,0 +1,50 @@
+name: Bug report
+description: A step stopped, a result looks wrong, or the program behaves unexpectedly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Thank you. Please check section 7 of docs/OPERATING_GUIDE.md first - many problems have a known cause."
+  - type: input
+    id: version
+    attributes:
+      label: VTEC Studio version
+      description: Top right of the window, or the 'versions:' line at the top of every log
+      placeholder: v0.22.5
+    validations:
+      required: true
+  - type: input
+    id: station
+    attributes:
+      label: Station, year and days
+      placeholder: POTS 2024, DOY 001-366
+    validations:
+      required: true
+  - type: dropdown
+    id: step
+    attributes:
+      label: Step
+      options: ["1 · Project", "2 · Global data", "3 · Station check", "4 · VTEC products", "5 · Storm analysis", "6 · Results", "Start page / other"]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary box (problems, errors, skipped, confidence score)
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Attach run_log.txt / station_log.txt / storm_log.txt / global_log.txt (drag the file here)
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Windows 11, Python 3.13.9, 16 GB RAM

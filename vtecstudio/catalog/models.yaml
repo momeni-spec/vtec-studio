@@ -1,0 +1,32 @@
+# Models offered in the "Models" section. Every chosen model becomes columns in the saved product.
+vtec_models:
+  - id: M0
+    title: "M0 - PyTECGg baseline"
+    what: "PyTECGg calculate_tec defaults (polynomial + free bias per arc, 350-km shell). Reference for comparison."
+    default: true
+  - id: M3
+    title: "M3 - our calibration"
+    what: "One bias per satellite + receiver, levelling prior, cubic B-splines (60 min) x polar surface, Earth-fixed."
+    default: true
+  - id: M4
+    title: "M4 - M3 with a running 31-day bias prior (recommended main product)"
+    what: "Stable day-to-day level (a running 31-day prior on the satellite biases). Needs M3 of the surrounding days."
+    default: true
+  - id: E4
+    title: "E4 - storm-resolving VEq every 30 s"
+    what: "Epoch-wise VEq + horizontal gradient with the M4 biases fixed; no time smoothing (storms)."
+    default: false
+    requires: [M4]
+geometries:
+  - id: mslm
+    title: "CODE modified single-layer mapping (MSLM, 506.7 km, alpha 0.9782)"
+    what: "Main geometry of the product; always written (with M3 and M4)."
+    default: true
+  - id: p350
+    title: "Thin shell at 350 km (PyTECGg)"
+    what: "Adds the 350-km columns (IPP, mapping factor, M3 / M4 slant and vertical TEC, VEq) to the product."
+    default: true
+references:
+  - id: gim
+    title: "CODE GIM interpolated at the station (column 'gim')"
+    default: true

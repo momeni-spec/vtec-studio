@@ -1,0 +1,401 @@
+# Catalogue of analyses (steps) and their figures, in pipeline order.
+# DRAFT v0.1, built from the project notes; it is checked against the original code (legacy/) when the steps are wired.
+#
+# Fields:  id, phase, title, what (one line), kind: core | characterisation | analysis | validation | science
+#   required: true  -> always runs when VTEC is produced (cannot be unticked)
+#   depends_on      -> steps that must run (or have run) first; ticked automatically
+#   needs_data      -> data items (profiles/<site>.yaml) this step reads
+#   needs_model     -> the step runs only if one of these models is chosen (models.yaml)
+#   figures         -> id + title; each can be ticked in the Plots section
+#   minutes_per_day -> rough runtime for the estimate shown before running
+# To add your own analysis: copy one entry into a YAML file in the plugins folder (see plugins/README.md).
+
+phases:
+  P1: "Inputs: files and navigation tables"
+  P2: "Station characterisation (now on the page Station check)"
+  P3_01: "Daily processing of the whole period"
+  P3_02: "Validation against the GIM, bias model M4"
+  P3_03: "Final product, checks and science"
+  P3_04: "Receiver bias through the period"
+  P3_05: "Effective shell height"
+
+steps:
+  # ---------------------------------------------------------------- phase 1
+  - id: P1_01
+    phase: P1
+    title: "File inventory"
+    what: "Lists every observation / navigation file, checks gzip and RINEX structure, flags short days."
+    kind: core
+    required: true
+    needs_data: [obs, nav_gps]
+    minutes_per_day: 0.01
+  - id: P1_02
+    phase: P1
+    title: "Observation headers"
+    moved: "Station check: L2.1 receiver, antenna and header changes"
+    what: "Receiver, antenna, observables, interval and position from every header; detects receiver changes."
+    kind: analysis
+    depends_on: [P1_01]
+    needs_data: [obs]
+    minutes_per_day: 0.01
+  - id: P1_03
+    phase: P1
+    title: "Epochs, gaps and satellites tracked"
+    moved: "Station check: L2.1 days and gaps, L2.2 tracking per satellite"
+    what: "Raw epochs of every day vs the 30-s grid: missing / extra epochs, intra-day gaps, satellites per epoch, epochs tracked per satellite and day (figures in the HTML report)."
+    kind: analysis
+    cell: "P1_03_epochs_gaps#0+1+2"
+    depends_on: [P1_01]
+    needs_data: [obs]
+    minutes_per_day: 0.03
+  - id: P1_04
+    phase: P1
+    title: "Satellite signals: SNR, L2, lock losses"
+    moved: "Station check: L2.3 signals, L2.5 SNR and noise per satellite"
+    what: "Signal census per satellite and day: observables present, dual-frequency share, LLI lock losses and A/S, median S1 / S2 (dB-Hz), extra arc starts (figures in the HTML report)."
+    kind: analysis
+    cell: "P1_04_satellites_signals#0+1"
+    depends_on: [P1_01]
+    needs_data: [obs]
+    minutes_per_day: 0.05
+  - id: P1_05
+    phase: P1
+    title: "Navigation screening and health policy"
+    what: "Screens GPS and GLONASS broadcast records (health, outliers) -> clean navigation tables used by the batch."
+    kind: core
+    required: true
+    depends_on: [P1_01]
+    needs_data: [nav_gps, nav_glo]
+    minutes_per_day: 0.02
+    options:
+      - {name: nav_mode, label: "Navigation tables", type: choice, default: auto,
+         choices: {auto: "Use the tables of 'Global data' (layer 1) of the year; build them if missing",
+                   reuse: "Use existing tables only (Global data, or the folder below)",
+                   rebuild: "Rebuild from the broadcast files in the data folder (RINEX 2 or 3)"}}
+      - {name: nav_folder, label: "Other folder with navigation tables (optional; used only when Global data has none)",
+         type: folder, default: ""}
+
+  # ---------------------------------------------------------------- phase 2 (reference day)
+  - id: P2_01
+    phase: P2
+    title: "Observables and combinations (reference day)"
+    moved: "Station check: L2.8 reference day (F15 F16 F17 F08 F21 F21c F24a F24b)"
+    what: "Codes, phases, SNR, geometry-free and Melbourne-Wubbena combinations; receiver clock-jump test."
+    kind: characterisation
+    depends_on: [P1_05]
+    needs_data: [obs, nav_gps]
+    figures:
+      - {id: F15, title: "Raw pseudorange P2 per satellite"}
+      - {id: F16, title: "Code TEC (P2-P1), uncalibrated"}
+      - {id: F17, title: "Phase TEC (L1-L2) with arc offsets"}
+      - {id: F08, title: "Code and phase TEC of one pass with elevation"}
+      - {id: F21, title: "C1 / P2 codes in a 2-h window"}
+      - {id: F21c, title: "Receiver clock-jump test"}
+      - {id: F24a, title: "L1 / L2 phases in a 2-h window"}
+      - {id: F24b, title: "S1 / S2 SNR in a 2-h window"}
+  - id: P2_02
+    phase: P2
+    title: "Geometry and pierce points (reference day)"
+    moved: "Station check: L2.8 reference day (F09 F11 F26a F26b F26c)"
+    what: "Azimuth / elevation, IPP on the 350-km and MSLM shells, magnetic coordinates, SNR and noise vs elevation."
+    kind: characterisation
+    depends_on: [P2_01]
+    figures:
+      - {id: F09, title: "IPP tracks: magnetic latitude vs MLT / LT"}
+      - {id: F11, title: "SNR over one pass with elevation"}
+      - {id: F26a, title: "Sky plot"}
+      - {id: F26b, title: "IPP tracks on a south-polar map, 350 km vs MSLM"}
+      - {id: F26c, title: "Shell separation vs elevation"}
+  - id: P2_03
+    phase: P2
+    title: "Cycle slips, arcs and levelling (reference day)"
+    moved: "Station check: L2.8 reference day (F12 F13)"
+    what: "Detector A (MW noise model + LLI prior), arcs, levelling error vs arc length; sets the frozen thresholds."
+    kind: characterisation
+    depends_on: [P2_02]
+    figures:
+      - {id: F12, title: "Phase TEC with cycle slips, before / after"}
+      - {id: F13, title: "5-min std of phase and code TEC over one pass"}
+  - id: P2_04
+    phase: P2
+    title: "Calibration models on the reference day"
+    moved: "Station check: L2.8 reference day (F10 F10b F18 F27 F27g)"
+    what: "M0 (PyTECGg), 2x2 model decomposition, M3, shell height, GIM comparison, 2nd-order ionospheric term."
+    kind: characterisation
+    depends_on: [P2_03]
+    needs_data: [gim, dcb_p1p2, dcb_p1c1]
+    figures:
+      - {id: F10, title: "Slant TEC before / after bias removal, VTEC per satellite"}
+      - {id: F10b, title: "VTEC per satellite in UT and LT, M0 vs M3"}
+      - {id: F18, title: "Scatter reduction by calibration"}
+      - {id: F27, title: "1st / 2nd-order delays of one pass (6 panels)"}
+      - {id: F27g, title: "2nd-order term over the whole day"}
+
+  # ---------------------------------------------------------------- phase 3.1
+  - id: P3_01_C1
+    phase: P3_01
+    title: "Regression and runtime test"
+    moved: "the program's own test suite (the whole chain on a real reference day at every release); runtime per day in the run log"
+    what: "Runs the frozen chain on test days and checks it reproduces the reference-day numbers."
+    kind: validation
+    depends_on: [P1_05]
+    needs_data: [obs, nav_gps, nav_glo]
+  - id: P3_01_C2
+    phase: P3_01
+    title: "Daily processing (M0 + M3, both geometries)"
+    what: "Decode, orbits, combinations, slips, levelling, calibration M3 and M0 for every day; restartable."
+    kind: core
+    required: true
+    depends_on: [P1_05]
+    needs_data: [obs, nav_gps, nav_glo]
+    minutes_per_day: 1.0
+    options:
+      - {name: force, label: "Re-run days that were already processed with the same choices", type: bool, default: false}
+      - {name: frozen_file, label: "Processing-choices file (empty = the built-in reference choices)", type: file, default: ""}
+      - {name: noise_model, label: "Slip-detector noise model", type: choice, default: auto,
+         choices: {auto: "Measured on this station's own data (never below the built-in reference model)",
+                   cote: "The built-in reference model for every station"}}
+      - {name: remeasure_noise, label: "Measure the station's noise model again", type: bool, default: false}
+  - id: P3_01_C3
+    phase: P3_01
+    title: "Quality flags of the period"
+    what: "Day flags (GPS-vs-GLONASS level 5 TECU), satellite-bias stability, common bias level, flagged-day diagnostics."
+    kind: core
+    cell: "P3_01_batch#2"
+    required: true
+    depends_on: [P3_01_C2]
+  - id: P3_01_C4
+    phase: P3_01
+    title: "Arcs, slips and gaps per satellite"
+    what: "From the daily processing: per satellite and day the kept arcs and how they start (rise, data gap, cycle slip = WL cut), levelled hours; heat maps and totals."
+    kind: analysis
+    cell: "P3_01_batch#3"
+    depends_on: [P3_01_C2]
+    minutes_per_day: 0.01
+    figures:
+      - {id: FS1, title: "Cycle slips (WL cuts) per satellite and day"}
+      - {id: FS2, title: "Kept arcs per satellite and day"}
+      - {id: FS3, title: "Arcs after a data gap per satellite and day"}
+      - {id: FS4, title: "Totals per satellite and daily totals"}
+
+  # ---------------------------------------------------------------- phase 3.2
+  - id: P3_02_C1
+    phase: P3_02
+    title: "Comparison with the CODE GIM"
+    what: "CODE GIM at the station (MSLM), daily offsets and RMS, common-level test; gives the gim column and the level term L of the product."
+    kind: validation
+    cell: "P3_02_validation#0"
+    options:
+      - {name: force, label: "Recompute days already done", type: bool, default: false}
+    depends_on: [P3_01_C3]
+    needs_data: [gim]
+  - id: P3_02_C2
+    phase: P3_02
+    title: "Bias model M4 (running 31-day prior)"
+    what: "Re-solves the satellite biases with a running prior -> stable daily level."
+    kind: core
+    cell: "P3_02_validation#1"
+    options:
+      - {name: force, label: "Recompute days already done", type: bool, default: false}
+      - {name: reject_corrupt_arcs, label: "Remove corrupt arcs before M4 (clear cases only: impossible levels or a satellite bias far off its 31-day median; logged; M3 unchanged) - v0.22.4", type: bool, default: true}
+    depends_on: [P3_01_C3]
+    needs_model: [M4, E4]
+    minutes_per_day: 0.3
+  - id: P3_02_C3
+    phase: P3_02
+    title: "Validation figures"
+    what: "Daily RMS and mean of (product - GIM) for M4, M3, M0, 350 km."
+    kind: validation
+    cell: "P3_02_validation#2"
+    depends_on: [P3_02_C1, P3_03_C1]          # draws from the delivered VEq files (FINAL)
+    needs_data: [gim]
+    figures:
+      - {id: F02, title: "Daily RMS of the GIM and of the difference"}
+      - {id: F03, title: "Daily mean and RMS of (product - GIM) per model"}
+
+  # ---------------------------------------------------------------- phase 3.3
+  - id: P3_03_C1
+    phase: P3_03
+    title: "Final VTEC product (export)"
+    what: "Writes the final per-satellite VTEC and VEq files with the chosen models and geometries, plus README."
+    kind: core
+    cell: "P3_03_export#0"
+    options:
+      - {name: force, label: "Recompute days already done", type: bool, default: false}
+      - {name: level_term, label: "Level term L of the VEq uncertainty", type: choice, default: auto,
+         choices: {auto: "Auto: measured on this station if >= 60 days, else the built-in reference values",
+                   measured: "Measured on the chosen days (needs a long period)",
+                   accepted: "Built-in reference values (M4 1.296, M3 1.985 TECU)"}}
+    required: true
+    depends_on: [P3_01_C3, P3_02_C1]
+    needs_data: [gim]
+    minutes_per_day: 0.05
+  - id: P3_03_C2
+    phase: P3_03
+    title: "Read-back check, 10-day windows, seasonal curves"
+    what: "Re-reads every exported file; quiet / storm windows; seasonal mean diurnal curves; 00 UT step."
+    kind: validation
+    cell: "P3_03_export#1"
+    depends_on: [P3_03_C1]
+    figures:
+      - {id: F14a, title: "Day-to-day VTEC in 10-day windows"}
+      - {id: F14b, title: "Seasonal mean diurnal VTEC (UT, LT)"}
+      - {id: FA, title: "VEq step at 00 UT between consecutive days"}
+  - id: P3_03_C4
+    phase: P3_03
+    title: "Satellite-mean VTEC vs VEq"
+    what: "Mean of the per-satellite VTEC compared with VEq and GIM; STEC/VTEC ratio."
+    kind: analysis
+    cell: "P3_03_export#3"
+    depends_on: [P3_03_C1]
+    figures:
+      - {id: F19, title: "Satellite-mean STEC / VTEC vs VEq and GIM on example days"}
+      - {id: F19b, title: "Satellite mean - VEq through the period"}
+  - id: P3_03_C5
+    phase: P3_03
+    title: "Storm-resolving VEq E4 (30 s) and difference maps"
+    what: "Epoch-wise VEq with gradients (E4); DOY x UT maps of sat-mean - VEq, E4 - VEq, GIM - VEq."
+    kind: core
+    cell: "P3_03_export#4"
+    depends_on: [P3_03_C1, P3_02_C2]
+    needs_model: [E4]
+    minutes_per_day: 0.1
+    figures:
+      - {id: FE1, title: "E4 on example days"}
+      - {id: FE2, title: "DOY x UT maps of the differences"}
+      - {id: FE3, title: "Month x UT RMS and daily RMS of the differences"}
+  - id: P3_03_C6
+    phase: P3_03
+    title: "Diurnal double maxima (DDM)"
+    what: "Occurrence of two daily VTEC maxima per month and IPP-latitude band; timing vs local / magnetic noon."
+    kind: science
+    cell: "P3_03_export#6"
+    depends_on: [P3_03_C5]
+    figures:
+      - {id: F25, title: "DDM occurrence per month"}
+      - {id: F25b, title: "UT of the two maxima per season"}
+      - {id: F25c, title: "Clearest DDM days"}
+      - {id: F25d, title: "DDM rate vs threshold"}
+  - id: P3_03_R
+    phase: P3_03
+    title: "ROTI of the period (irregularities)"
+    what: "ROT (every 30 s along each arc) and ROTI from the delivered slant TEC on every chosen day: day x UT and day x local-time maps, keogram, occurrence by magnetic local time, daily ROTI vs VTEC, the ROT itself."
+    kind: science
+    depends_on: [P3_03_C1]
+    minutes_per_day: 0.03
+    options:
+      - {name: el_min, label: "Elevation mask for ROT / ROTI (deg)", type: number, default: 20}
+      - {name: threshold, label: "ROTI threshold for the occurrence map (TECU/min)", type: number, default: 0.5}
+      - {name: threshold_mode, label: "Threshold", type: choice, default: fixed,
+         choices: {fixed: "The value above (0.5 = common mid/high-latitude choice)",
+                   station: "The station's own: 95th percentile of ROTI on the 5 quietest complete days of the period (at least 0.1; the value above if fewer than 3 such days)"}}
+      - {name: window_min, label: "ROTI window (min): 5 = the classical value (10 ROT values of 30 s); 2.5 for faster structures, 10 for smoother statistics", type: choice, default: "5",
+         choices: {"2.5": "2.5 min (at least 3 ROT values)", "5": "5 min (classical, at least 6 ROT values)", "10": "10 min (at least 12 ROT values)"}}
+      - {name: sliding, label: "Sliding window: one ROTI every 30 s (from the window ending there) instead of fixed blocks", type: bool, default: false}
+      - {name: save_rot, label: "Save ROT itself: rot_30s_<year><doy>.csv.gz (every satellite and 30-s epoch, with arc, UT, local time, MLT)", type: bool, default: true}
+      - {name: fr_day, label: "FR7 / FR8: day of year (empty = the day with the highest daily ROTI p90)", type: text, default: ""}
+      - {name: fr7_days, label: "FR7: number of days shown around that day (Nguyen et al. 2022: 14)", type: number, default: 14}
+      - {name: fr8_time, label: "FR8: time axis", type: choice, default: lt,
+         choices: {lt: "Local time at the station (UT + longitude / 15), as Nguyen et al. 2022", ut: "UT"}}
+    figures:
+      - {id: FR1, title: "ROTI by day and UT (90th percentile over satellites)"}
+      - {id: FR2, title: "ROTI keogram of the period (IPP latitude x time)"}
+      - {id: FR3, title: "Irregularity occurrence by magnetic local time and magnetic latitude"}
+      - {id: FR4, title: "Daily ROTI and VTEC level"}
+      - {id: FR5, title: "ROTI by day and local time of the pierce point"}
+      - {id: FR6, title: "Rate of TEC (|ROT| 30 s, 90th percentile) by day and UT"}
+      - {id: FR7, title: "ROTI of every satellite through a stretch of days, share >= threshold per day (Nguyen 2022 Fig 8)"}
+      - {id: FR8, title: "One day: ROT and ROTI of every satellite, share >= threshold (Nguyen 2022 Fig 4)"}
+  - id: P3_03_S
+    phase: P3_03
+    title: "Single CSV files of the period"
+    what: "The whole period (or the display range of panel 4) in single files: VEq of all models with date columns (+ E4 and ROTI at the same epochs), E4 every 30 s, and the per-satellite VTEC (long: one row per satellite and epoch; wide: one column per satellite)."
+    kind: export
+    depends_on: [P3_03_C1]
+    after: [P3_03_C5, P3_03_R]
+    minutes_per_day: 0.01
+    options:
+      - {name: veq, label: "VEq: one file with every model (5 min) and date columns", type: bool, default: true}
+      - {name: e4, label: "E4: one file every 30 s, and E4 at the 5-min epochs in the VEq file", type: bool, default: true}
+      - {name: roti, label: "ROTI (median, p90 over satellites) in the VEq file, if the ROTI step ran", type: bool, default: true}
+      - {name: satellites, label: "Per-satellite VTEC", type: choice, default: long,
+         choices: {none: "No per-satellite file",
+                   long: "Long: one row per satellite and 30-s epoch, every column (large)",
+                   wide: "Wide: one row per epoch, one column per satellite (VTEC M4; Excel-friendly)",
+                   both: "Both long and wide"}}
+      - {name: compress_satellites, label: "Compress the long per-satellite file (.csv.gz, about 6 x smaller)", type: bool, default: true}
+      - {name: time_scale, label: "Time of the date columns", type: choice, default: GPST,
+         choices: {GPST: "GPS time (as the daily files)", UTC: "UTC (= GPST - 18 s)"}}
+      - {name: continuity, label: "VEq across 00 UT", type: choice, default: none,
+         choices: {none: "As processed (each day on its own); the step at every 00 UT is listed in a table",
+                   ramp: "Also continuity columns veq_..._cont (the 00 UT step removed by 3-h ramps; originals kept)"}}
+      - {name: range, label: "Time span", type: choice, default: period,
+         choices: {period: "The whole chosen period", display: "The display range of panel 4"}}
+  - id: P3_03_T
+    phase: P3_03
+    title: "Time series of the product (display range)"
+    what: "VEq of every model with the GIM, VTEC per satellite, E4 every 30 s and ROTI, over the display range of panel 4 (or the whole period)."
+    kind: analysis
+    depends_on: [P3_03_C1]
+    after: [P3_03_C5, P3_03_R]
+    minutes_per_day: 0.01
+    figures:
+      - {id: FT1, title: "VEq of every model and the GIM, with the M4 1-sigma band"}
+      - {id: FT2, title: "VTEC per satellite (M4) with VEq"}
+      - {id: FT3, title: "E4 every 30 s with VEq"}
+      - {id: FT4, title: "ROTI median / p90 over satellites"}
+
+  # ---------------------------------------------------------------- phase 3.4 / 3.5
+  - id: P3_04_C1
+    phase: P3_04
+    title: "Second-station inventory"
+    moved: "Station check of the other station (L2.1-L2.6); its CODE receiver DCB is in Global data (L1.6)"
+    what: "Files, receivers, epochs and CODE receiver DCBs of the second station."
+    kind: validation
+  - id: P3_04_C2
+    phase: P3_04
+    title: "Receiver DCB through the period vs CODE and neighbouring GIM stations"
+    what: "The station's daily receiver DCB from four routes (M3, M4, L2.6, CODE GIM AUX) and the CODE DCB wander of the nearest GIM stations against the daily (M4 - GIM)."
+    kind: validation
+    depends_on: [P3_02_C2, P3_03_C1]
+    figures:
+      - {id: F01, title: "Receiver DCB through the period (four routes) and neighbouring GIM stations"}
+    options:
+      - {name: n_neighbours, label: "Number of neighbouring GIM stations", type: number, default: 4}
+      - {name: max_km, label: "Farthest neighbour (km)", type: number, default: 2000}
+      - {name: gps_l1_code, label: "GPS receiver DCB: code on L1", type: choice, default: station,
+         choices: {station: "As chosen in the Station check (L2.6)",
+                   C1C: "C1C - C/A code (as the VTEC product)",
+                   C1W: "C1W - P code (P1-P2, the convention of the CODE values): M3 / M4 shifted by the receiver's own C1C - C1W difference (L2.6)"}}
+  - id: P3_05_C1
+    phase: P3_05
+    title: "Effective height on sample days"
+    what: "Re-fits the M3 estimator with thin shells of 350-900 km on sample days (one per month, near the 15th); GPS satellite DCBs vs CODE, VEq - GIM and fit quality vs height."
+    kind: science
+    cell: "P3_05_height#0"
+    depends_on: [P3_02_C2, P3_03_C1]
+    minutes_per_day: 0.2
+    figures:
+      - {id: F04, title: "|dDCB| vs shell height per satellite"}
+      - {id: F04b, title: "VEq - GIM and fit quality vs shell height"}
+  - id: P3_05_C2
+    phase: P3_05
+    title: "Daily optimal shell height"
+    what: "Maps the product's slant TEC with shells of 300-1200 km and compares with the GIM along the rays: daily optimal height and its effect on the offset."
+    kind: science
+    cell: "P3_05_height#1"
+    depends_on: [P3_02_C2, P3_03_C1]
+    figures:
+      - {id: F06, title: "Daily optimal shell height + histogram"}
+      - {id: F07, title: "Daily mean dDCB, fixed vs optimal height"}
+  - id: P3_05_E
+    phase: P3_05
+    title: "Offset from the GIM by elevation (level or mapping?)"
+    what: "Every ray of the product against the CODE GIM at the same pierce point, by month and elevation bin, north and south of the station; split of the offset into a level part (zenith) and a mapping part that grows with the slant factor."
+    kind: science
+    depends_on: [P3_03_C1]
+    figures:
+      - {id: F05, title: "Offset from the GIM by month and elevation; level vs mapping split"}
+    options:
+      - {name: el_bins, label: "Elevation bin edges (deg)", type: text, default: "10,15,20,30,45,60,90"}
+      - {name: step_s, label: "Use rays every (s)", type: number, default: 300}

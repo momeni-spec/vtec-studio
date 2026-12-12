@@ -1,0 +1,24 @@
+# VTEC Studio - libraries (see docs/ENVIRONMENT.md for the role of each, tested versions and what happens without it)
+# essential
+numpy
+pandas
+matplotlib
+scipy
+pyyaml
+nicegui
+pytecgg
+polars
+hatanaka
+pymap3d
+astropy
+pillow
+# recommended (optional, but faster / more exact)
+pyarrow
+numba
+ppigrf
+truststore
+certifi
+# optional
+# pywebview
+# pywin32
+# bottleneck

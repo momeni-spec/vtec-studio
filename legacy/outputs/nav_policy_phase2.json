@@ -1,0 +1,83 @@
+{
+  "created": "2026-11-17 21:16",
+  "sources": {
+    "GPS": "CDDIS brdcDDD0.24n.gz + COTE station coteDDD0.24n.gz (station-only and better copies)",
+    "GLONASS": "CDDIS brdcDDD0.24g.gz"
+  },
+  "time": "GPS records: toe in GPS time; GLONASS records: tb written in UTC, t = UTC + 18 s (GPS time)",
+  "screening": {
+    "GLONASS slots": "R01-R24 only",
+    "foreign_k": "dropped (message of another slot)",
+    "continuity_threshold_m": {
+      "G": 100.0,
+      "R": 500.0
+    },
+    "rule": "record rejected when all neighbour pairs exceed the threshold"
+  },
+  "health_policy": {
+    "GPS": "health == 0",
+    "GLONASS": "health < 4 (Bn MSB); 1-3 kept with health_flag"
+  },
+  "validity_s": {
+    "nominal": {
+      "G": 7200.0,
+      "R": 900.0
+    },
+    "lenient": {
+      "G": 14400.0,
+      "R": 1800.0
+    }
+  },
+  "glonass_k": {
+    "R01": 1,
+    "R02": -4,
+    "R03": 5,
+    "R04": 6,
+    "R05": 1,
+    "R06": -4,
+    "R07": 5,
+    "R08": 6,
+    "R09": -2,
+    "R10": -7,
+    "R11": 0,
+    "R12": -1,
+    "R13": -2,
+    "R14": -7,
+    "R15": 0,
+    "R16": -1,
+    "R17": 4,
+    "R18": -3,
+    "R19": 3,
+    "R20": 2,
+    "R21": 4,
+    "R22": -3,
+    "R23": 3,
+    "R24": 2
+  },
+  "files": {
+    "GPS": "nav_clean_gps_2024.csv.gz",
+    "GLONASS": "nav_clean_glo_2024.csv.gz",
+    "rejected": "nav_rejected_2024.csv",
+    "readiness": "nav_final_readiness_2024.csv"
+  },
+  "readiness": [
+    {
+      "constellation": "GPS",
+      "observed sat-epochs": 12681794,
+      "Cell 2 rule (raw, health 0) %": 99.9909,
+      "final product, nominal %": 99.9968,
+      "final product, lenient %": 100.0,
+      "not covered (nominal)": 401,
+      "covered only by health 1-3 (GLONASS)": ""
+    },
+    {
+      "constellation": "GLONASS",
+      "observed sat-epochs": 9831713,
+      "Cell 2 rule (raw, health 0) %": 99.0948,
+      "final product, nominal %": 99.8085,
+      "final product, lenient %": 99.8442,
+      "not covered (nominal)": 18828,
+      "covered only by health 1-3 (GLONASS)": 70612
+    }
+  ]
+}

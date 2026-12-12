@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Operating guide - known problems
+    url: https://github.com/momeni-spec/vtec-studio/blob/main/docs/OPERATING_GUIDE.md
+    about: Read section 7 first; many problems have a known cause and fix.

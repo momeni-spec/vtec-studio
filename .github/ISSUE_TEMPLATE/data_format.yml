@@ -1,0 +1,31 @@
+name: Data format report
+description: A RINEX / navigation / GIM / DCB file is not recognised or read wrongly
+labels: [data format]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: VTEC Studio version
+    validations:
+      required: true
+  - type: input
+    id: file
+    attributes:
+      label: Name of one affected file
+      placeholder: ONSA00SWE_R_20240010000_01D_30S_MO.crx.gz
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Data type
+      options: ["Observations (RINEX 2)", "Observations (RINEX 3/4)", "GPS navigation", "GLONASS navigation", "GIM (IONEX)", "DCB / OSB", "Other"]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Message on the page or in the log; attach the log and, if allowed, one day of the file
+    validations:
+      required: true

@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "If you use VTEC Studio in your research, please cite it as below."
+title: "VTEC Studio: calibrated ionospheric TEC from any GNSS station"
+type: software
+authors:
+  - family-names: Momeni
+    given-names: Mahdi
+    email: momeny8902@gmail.com
+    affiliation: "Shahrood University of Technology, Shahrood, Iran"
+    orcid: "https://orcid.org/0000-0001-9681-8939"
+version: "0.22.6"
+date-released: "2026-12-12"
+license: GPL-3.0-or-later
+repository-code: "https://github.com/momeni-spec/vtec-studio"
+url: "https://github.com/momeni-spec/vtec-studio"
+abstract: >-
+  VTEC Studio is a desktop application that turns the RINEX observation files of a
+  single GNSS station (GPS and GLONASS) into calibrated slant and vertical total
+  electron content, validates the result against the CODE global ionosphere maps,
+  and analyses irregularities (ROT/ROTI), geomagnetic storms against quiet days and
+  diurnal maxima. Every intermediate quantity is written, plotted and explained.
+keywords:
+  - GNSS
+  - ionosphere
+  - total electron content
+  - VTEC
+  - TEC calibration
+  - differential code bias
+  - ROTI
+  - geomagnetic storms
+  - space weather
+  - RINEX
