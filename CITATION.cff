@@ -10,6 +10,11 @@ authors:
     orcid: "https://orcid.org/0000-0001-9681-8939"
 version: "0.22.6"
 date-released: "2026-12-12"
+doi: "10.5281/zenodo.25136542"
+identifiers:
+  - type: doi
+    value: "10.5281/zenodo.25136542"
+    description: "Zenodo archive of release v0.22.6"
 license: GPL-3.0-or-later
 repository-code: "https://github.com/momeni-spec/vtec-studio"
 url: "https://github.com/momeni-spec/vtec-studio"
