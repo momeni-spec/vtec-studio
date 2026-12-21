@@ -32,6 +32,7 @@ KEY_TABLES = [
     ("Comparison with the CODE GIM per day", "P3_02/gim_daily_*.csv", "daily mean / RMS of (product - GIM)"),
     ("M4 bias model per day", "P3_02/m4/m4_status_*.csv", "M4 status per day"),
     ("ROTI per day", "ROTI/roti_daily_*.csv", "median / p90 ROTI, share above the threshold, mean VEq"),
+    ("ROTI-H hours per class and day", "ROTI_H/roti_h_classes_*.csv", "hourly ROTI after Kermarrec: hours per class"),
     ("Receiver DCB through the period (P3_04)", "P3_04/receiver_dcb_daily_*.csv", "M3, M4, L2.6, CODE per day"),
     ("Effective shell height per day (P3_05)", "P3_05/height_scan_daily_*.csv", "best shell height per day"),
     ("VEq step at 00 UT between days", "FINAL/SINGLE/*_day_boundary_steps.csv", "step per model at each boundary"),

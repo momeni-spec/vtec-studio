@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-LEAP = 18                       # GPST - UTC in 2024 (s)
+from .timescale import LEAP_NOW as LEAP, ut_hour_of_gpst_day  # noqa: F401  (LEAP kept for old callers)
 MIN_GAP_EPOCHS = 2              # a gap = more than this many missing epochs in a row
 SPAN_FULL_H = 23.5              # a product day with fewer hours in span is listed as a day with gaps
 
@@ -59,7 +59,7 @@ def span_gaps(Q: pd.DataFrame) -> list[tuple[float, float]]:
     if Q is None or not len(Q) or "in_span" not in Q:
         return []
     t = pd.to_numeric(Q["t_gps"], errors="coerce").to_numpy(float)
-    h = ((t - LEAP) % 86400.0) / 3600.0
+    h = ut_hour_of_gpst_day(t)                  # v0.22.8: 00:00 GPST stays 00:00 (not 23:59:42 = '24:00')
     bad = pd.to_numeric(Q["in_span"], errors="coerce").fillna(0).to_numpy() == 0
     out, k = [], 0
     n = len(bad)

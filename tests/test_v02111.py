@@ -83,7 +83,7 @@ def test_missing_position_is_a_problem(tmp_path):
     chk = runcheck.products(tmp_path, {"P3_03_C2": "ok"}, n_days=4, extra=["P3_03_C2: station position not found"])
     assert any("station position not found" in p for p in chk["problems"])
     assert chk["score"] <= 64
-    assert any("(DOY 003)" in p and "nothing is filled in" in p for p in chk["problems"])
+    assert any("(DOY 003)" in p and "nothing is filled in" in p for p in chk["nodata"])   # v0.22.8: not a problem
 
 
 def test_impact_of_missing_days():

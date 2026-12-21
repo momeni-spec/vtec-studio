@@ -38,6 +38,7 @@ class Context:
     shared: dict = field(default_factory=dict)          # values handed from one step to the next in a run
     cat: Catalog | None = None
     _ready: set = field(default_factory=set)
+    _fig_said: set = field(default_factory=set)
 
     def options(self, step_id: str) -> dict:
         """Step options chosen on the page (defaults from the catalogue are filled in by the page / recipe)."""
@@ -57,7 +58,7 @@ class Context:
 
     def cache_root(self, year: int) -> Path:
         """<results>/_cache/<SITE>_<year>: daily processing and navigation tables, shared by all periods."""
-        c = ws.cache_root(self.out_dir, self.recipe.site, year)
+        c = ws.cache_root(self.out_dir, self.recipe.site, year, ws.cache_tag(self.recipe))   # v0.22.14: per configuration
         (c / "outputs" / "P3_01" / "days").mkdir(parents=True, exist_ok=True)
         (c / "outputs" / "P1_05").mkdir(parents=True, exist_ok=True)
         return c
@@ -76,7 +77,7 @@ class Context:
         if sid in ("P1_01", "P1_05"):
             return (ws.h(sid, {**self.cat.steps[sid].option_defaults(), **(self.recipe.step_options.get(sid) or {})}), {})
         return ws.step_fp(self.cat, self.recipe, sid, self.shared.get("daily_hash", ""), self.shared.setdefault("fps", {}),
-                          planner.cell_src(self.cat, sid))
+                          planner.cell_src(self.cat, sid), self.year_root(self.years()[0]))
 
     def forced(self, sid: str) -> str:
         """'' = no; otherwise the reason why this step recomputes everything for the period."""
@@ -108,7 +109,21 @@ class Context:
         self._progress.update(step_frac=max(0.0, min(1.0, frac)), step_msg=msg)
 
     def wants_figure(self, fig_id: str) -> bool:
-        return fig_id in self.recipe.figures
+        """Ticked in 4.2 - and (v0.22.24) the period has the days the figure needs (shortperiod.FIG_MIN_DAYS): a
+        figure of days through the period is not drawn for a period shorter than that (said once in the log)."""
+        if fig_id not in self.recipe.figures:
+            return False
+        from . import shortperiod
+        try:
+            n = self.n_days()
+        except ValueError:
+            return True
+        if shortperiod.fig_ok(fig_id, n):
+            return True
+        if fig_id not in self._fig_said:
+            self._fig_said.add(fig_id)
+            self.log(shortperiod.fig_reason(fig_id, n) + " (its table / CSV is still written)")
+        return False
 
     def save_table(self, df, path: Path, **kw) -> Path:
         """Writes a CSV; if Windows refuses because the file is open (e.g. in Excel), writes a time-stamped copy
@@ -282,6 +297,12 @@ def _start_one(recipe: Recipe, cat: Catalog, plan: list[str], state: RunState,
             ctx.log(f"display range ignored: {e}")
         ctx.log(f"figures: {', '.join(_figio.formats(recipe))}, {recipe.dpi} dpi; shown for "
                 + (_figio.range_label(_rng) if _rng else "the whole period"))
+        try:                                         # v0.22.24: what a short period cannot give (said at the start)
+            from . import shortperiod as _sp
+            for _l in _sp.notice_lines(len(recipe.dates())):
+                ctx.log(_l)
+        except ValueError:
+            pass
         try:
             pf = ctx.year_root(ctx.years()[0]) / "outputs" / "processing_parameters.json"
             pf.write_text(json.dumps({"parameters": _params.effective(recipe), "changed": _params.changed(recipe),

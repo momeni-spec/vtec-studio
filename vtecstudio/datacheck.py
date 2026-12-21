@@ -25,10 +25,11 @@ class ItemStatus:
     used_by: list[str] = field(default_factory=list)
     folder_exists: bool = True
     examples: list[str] = field(default_factory=list)
+    optional: bool = False                                  # v0.22.26: reference days - never blocks the run
 
     @property
     def complete(self) -> bool:
-        return self.needed == self.found
+        return self.optional or self.needed == self.found
 
 
 def _fill(text: str, site: str, d: date | None, data_root: str) -> str:
@@ -110,7 +111,33 @@ def check(recipe: Recipe, cat: Catalog, plan: list[str]) -> list[ItemStatus]:
                 st.missing.append(f"{d:%Y-%m}" if isinstance(u, tuple) else f"{d:%Y} DOY {d.timetuple().tm_yday:03d}")
         st.folder_exists = any(cache.get(f) is not None for f in seen)
         out.append(st)
+    ref = ref_status(recipe)
+    if ref is not None:
+        out.append(ref)
     return out
+
+
+def ref_status(recipe) -> "ItemStatus | None":
+    """v0.22.26 (B2): the observation files of the reference days (option of P3_01_C2) - an optional row: missing
+    reference days are skipped by the run, they never block it."""
+    from . import shortperiod, legacy
+    R = shortperiod.ref_days(recipe)
+    if not R:
+        return None
+    find = legacy.find_obs_for(recipe, load_profile(recipe.site))
+    st = ItemStatus("obs_ref", f"Reference days for the M4 bias reference (+-{shortperiod.ref_half(recipe)} days, "
+                    "optional)", "", sum(len(v) for v in R.values()), 0, used_by=["P3_01_C2", "P3_02_C2"], optional=True)
+    for y, doys in R.items():
+        for d in doys:
+            f = find(recipe.data_root, y, d)
+            if f is not None:
+                st.found += 1
+                st.folder = st.folder or str(f.parent)
+                if len(st.examples) < 2:
+                    st.examples.append(f.name)
+            else:
+                st.missing.append(f"{y} DOY {d:03d}")
+    return st
 
 
 def compact(labels: list[str], limit: int = 12) -> str:

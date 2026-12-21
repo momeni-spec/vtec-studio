@@ -158,7 +158,7 @@ def make(recipe: Recipe, cat: Catalog, plan: list[str]) -> Plan:
     years = sorted({d.year for d in recipe.dates()})
     y0 = years[0]
     period = ws.period_root(out, recipe.site, y0, ws.doys_of(recipe, y0), recipe.run_name)
-    cache = ws.cache_root(out, recipe.site, y0)
+    cache = ws.cache_root(out, recipe.site, y0, ws.cache_tag(recipe))
     P = Plan(folder=period, cache=cache, new_folder=not (period / "outputs").exists())
     if len(years) > 1:
         P.notes.append("the period crosses a year end: it runs year by year, one results folder per year (" + ", ".join(
@@ -200,7 +200,8 @@ def make(recipe: Recipe, cat: Catalog, plan: list[str]) -> Plan:
             parts, mins = [], 0.0
             mpd, pk, here = timing(sid, MIN_PER_DAY_DAILY)
             for y in years:
-                dp = ws.daily_plan(ws.cache_root(out, recipe.site, y), y, ws.doys_of(recipe, y), fp, force)
+                dp = ws.daily_plan(ws.cache_root(out, recipe.site, y, ws.cache_tag(recipe)), y, ws.doys_of(recipe, y),
+                                   fp, force)
                 k = len(dp["new"]) + len(dp["changed"])
                 mins += k * mpd
                 parts.append(f"{y}: {len(dp['reuse']) + len(dp['adopt'])} reused"
@@ -214,7 +215,7 @@ def make(recipe: Recipe, cat: Catalog, plan: list[str]) -> Plan:
             P.rows.append(Row(sid, st.title, "compute" if mins else "reuse", "; ".join(parts), mins,
                               pk if mins else 0.0, here))
             continue
-        fp, parts = ws.step_fp(cat, recipe, sid, daily_hash, fps, cell_src(cat, sid))
+        fp, parts = ws.step_fp(cat, recipe, sid, daily_hash, fps, cell_src(cat, sid), period)
         fps[sid] = fp
         rec = recs.get(sid)
         mpd, pk, here = timing(sid, st.minutes_per_day)

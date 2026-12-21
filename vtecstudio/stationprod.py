@@ -527,6 +527,8 @@ def _run(o: SOptions, say=None, progress=None, cancel=None) -> dict:
         N.to_csv(tab / f"L2_4_nav_readiness_{y}.csv", index=False)
     mf = {"site": o.site.upper(), "year": y, "made_by": f"v{__version__}", "time": f"{datetime.now():%Y-%m-%d %H:%M}",
           "days": int(len(I)), "days_scanned_now": n_new}
+    from . import confchange                           # v0.22.14: the settings, to compare with the next run
+    mf["settings"] = json.loads(json.dumps(confchange.station_settings(o), default=str))
     inc = I[I.complete_pct < 98] if len(I) else I
     mf["L2.1"] = {"days": int(len(I)), "incomplete_days": {int(r.doy): float(r.hours_covered) for r in inc.itertuples()},
                   "header_versions": int(len(C)), "receivers": sorted(I.receiver.unique().tolist()) if len(I) else [],
@@ -630,9 +632,10 @@ def error_hint(msg: str) -> str:
     """A plain-language hint for errors that come from the computer, not from the data."""
     m = msg.lower()
     if "application control" in m or "winerror 4551" in m or "blocked this file" in m:
-        return (" -> Windows blocks a compiled library file on this computer (Application Control / Smart App Control "
-                "policy). Not a data problem. Help > Environment shows which library; ask your IT to allow it, or "
-                "use the built-in decoder of VTEC Studio >= 0.21.14 (Operating guide, problem 17).")
+        return (" -> Windows blocks a compiled library or program file on this computer (Application Control / Smart "
+                "App Control policy). Not a data problem. VTEC Studio >= 0.22.17 switches to its built-in decoder by "
+                "itself; Help > Environment shows which file; or ask your IT to allow it (Operating guide, problems "
+                "17 and 49).")
     if "dll load failed" in m:
         return " -> a compiled library could not be loaded on this computer (Help > Environment)."
     if isinstance(msg, str) and "memoryerror" in m:

@@ -89,6 +89,28 @@ def gps_code_columns(D: pd.DataFrame, R: pd.DataFrame, choice: str = "station"):
                f"values stay in M3_c1c_ns / M4_c1c_ns / L26_c1c_ns")
 
 
+def drop_corrupt_m3(Q: pd.DataFrame, root, y: int, log=print) -> pd.DataFrame:
+    """v0.22.8 (WTZZ 2024: GLONASS M3 receiver DCB +11.02 / day-to-day sd 211 ns from R19 DOY 109, b_M3 -176768 TECU):
+    the M3 value of a satellite-day with a corrupt arc (outputs/P3_02/m4/corrupt_arcs_<y>.csv, the check before M4)
+    is left out of the daily mean. M4 already left those arcs out."""
+    f = Path(root) / "outputs" / "P3_02" / "m4" / f"corrupt_arcs_{y}.csv"
+    if "rec_M3_ns" not in Q or not f.exists():
+        return Q
+    try:
+        F = pd.read_csv(f)
+    except (OSError, ValueError):
+        return Q
+    F = F[F.action == "remove"]
+    bad = set(zip(F.doy.astype(int), F.sv.astype(str)))
+    k = np.array([(int(d), str(s)) in bad for d, s in zip(Q.doy, Q.sv)], bool)
+    if k.any():
+        Q = Q.copy()
+        Q.loc[k, "rec_M3_ns"] = np.nan
+        log(f"M3 receiver DCB: {int(k.sum())} satellite-day(s) with a corrupt arc left out of the daily mean ("
+            + ", ".join(sorted({f"DOY {int(d):03d} {s}" for d, s in zip(Q.doy[k], Q.sv[k])})[:12]) + ")")
+    return Q
+
+
 @implements("P3_04_C2")
 def receiver_period(ctx):
     o = ctx.options("P3_04_C2")
@@ -105,9 +127,12 @@ def receiver_period(ctx):
     S = pd.read_csv(fs)
     S = S[S.doy.isin(doys)]
     from .. import stationchar as sc
-    Q = sc.model_receiver_rows(ctx.out_dir, site, y, S, m4_dir=root / "outputs" / "P3_02" / "m4")
+    days_dir = ctx.cache_root(y) / "outputs" / "P3_01" / "days"        # v0.22.19 (N10): this run's configuration
+    Q = sc.model_receiver_rows(ctx.out_dir, site, y, S, m4_dir=root / "outputs" / "P3_02" / "m4", days_dir=days_dir)
     if Q is None:
-        raise RuntimeError("no bias file of 4 · VTEC products for these days (the daily processing must have run)")
+        raise RuntimeError(f"no bias file of 4 · VTEC products for these days in {days_dir} (the daily processing "
+                           "must have run)")
+    Q = drop_corrupt_m3(Q, root, y, ctx.log)
     R = pd.read_csv(fr)
     R = R[R.doy.isin(doys)]
     ms = [m for m in ("M3", "M4") if f"rec_{m}_ns" in Q and Q[f"rec_{m}_ns"].notna().any()]

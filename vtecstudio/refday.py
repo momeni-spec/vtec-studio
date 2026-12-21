@@ -42,12 +42,32 @@ def choose_day(I: pd.DataFrame, S: pd.DataFrame | None, kp: dict | None = None, 
     k = {d: kp[d] for d in full if kp and d in kp}
     if k:
         d = min(k, key=lambda x: (k[x], noise.get(x, 9e9)))
-        return int(d), f"geomagnetically quietest complete day (daily Kp sum {k[d]:.1f}, GFZ)"
+        return int(d), _why(I, d, k[d])
     if noise:
         d = min(noise, key=noise.get)
         return int(d), ("complete day with the lowest 5-min phase noise - Kp could not be read (no internet and not "
                         "stored yet?), so this may be a storm-recovery day: run L2.8 again with internet")
     return int(full[0]), "first complete day"
+
+
+DISTURBED_KP_SUM = 20.0   # v0.22.23: a daily Kp sum from this value on is called disturbed (8 values, mean Kp >= 2.5)
+
+
+def _why(I: pd.DataFrame, d: int, ksum: float) -> str:
+    """reason text of the automatic reference day. v0.22.23 (HYDE 2026, one day = DOY 019, Kp sum 26.7 = G4 storm):
+    'quietest complete day' was written for the only day of the period, which was neither quiet nor complete."""
+    row = I[I.doy.astype(int) == int(d)]
+    pct = float(row.complete_pct.iloc[0]) if len(row) and "complete_pct" in row else 100.0
+    only = I.doy.nunique() == 1
+    txt = (f"the only day of the period (daily Kp sum {ksum:.1f}, GFZ)" if only else
+           f"geomagnetically quietest complete day (daily Kp sum {ksum:.1f}, GFZ)" if pct >= 98 else
+           f"geomagnetically quietest day (daily Kp sum {ksum:.1f}, GFZ)")
+    if pct < 98:
+        txt += f"; not complete ({pct:.1f} % of the epochs)"
+    if ksum >= DISTURBED_KP_SUM:
+        txt += (" - a DISTURBED day, not quiet: the reference-day figures show storm conditions"
+                + (" (no quieter day in the period)" if not only else ""))
+    return txt
 
 
 def _hours(t, T0):
@@ -363,8 +383,9 @@ def p2_02(df, rx, T0, site, year, d, save, log, weak=None, el_min=10.0) -> dict:
         g[f"lat_{tag}"], g[f"lon_{tag}"], g[f"dist_{tag}"] = ipp(rx, g.el, g.az, h)
     g["mlat"], g["mlon"] = geom.dipole(g.lat_350, g.lon_350, coeffs)
     g["pas"] = _pass_id(g)
+    from .timescale import leap_gps
     g["lt"], g["mlt"] = geom.local_times(g.t.to_numpy(float), g.lon_350.to_numpy(float), g.mlon.to_numpy(float),
-                                         coeffs)
+                                         coeffs, leap=leap_gps(g.t.to_numpy(float)))
     # ---- F09
     fig, axs = plt.subplots(1, 2, figsize=(13, 5), sharey=True)
     cols = {"G": "#1e5a8a", "R": "#c62828"}

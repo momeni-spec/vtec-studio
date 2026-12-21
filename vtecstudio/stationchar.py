@@ -285,14 +285,33 @@ def _dcb_day(q, d, year, rx, site, gim_path, p1c1tab, kmap, gc):
                      " (GIM AUX block, layer 1 monthly)") if missing else ""}
 
 
-def model_receiver_rows(results, site: str, year: int, S, m4_dir=None):
+def m3_days_dir(results, site: str, year: int, days_dir=None) -> Path:
+    """v0.22.19 (N10, SOD3 2024 with elevation mask 20: P3_04_C2 'no bias file'): the daily M3 files of the run's own
+    configuration cache (days_dir, from the run), else the default cache, else the newest configuration cache
+    <SITE>_<year>__<tag> that has bias files (v0.22.14 keeps one daily cache per configuration)."""
+    from . import workspace as ws
+    if days_dir is not None:
+        return Path(days_dir)
+    d0 = ws.cache_root(results, site, year) / "outputs" / "P3_01" / "days"
+    if any(d0.glob(f"bias_{year}*.csv")):
+        return d0
+    cands = []
+    for c in Path(results, ws.CACHE_DIR).glob(f"{site.upper()}_{year}__*"):
+        d = c / "outputs" / "P3_01" / "days"
+        fs = list(d.glob(f"bias_{year}*.csv"))
+        if fs:
+            cands.append((max(f.stat().st_mtime for f in fs), d))
+    return max(cands)[1] if cands else d0
+
+
+def model_receiver_rows(results, site: str, year: int, S, m4_dir=None, days_dir=None):
     """Per day and satellite: the receiver DCB implied by the layer-3 satellite biases of M3 (daily cache) and M4
     (newest period folder of the station, or m4_dir), converted with the same satellite DCB as L2.6 (rows of the
-    L2.6 per-satellite table S): rec = -b / (TECU per ns) + satellite part. None without such rows or bias files."""
-    from . import workspace as ws
+    L2.6 per-satellite table S): rec = -b / (TECU per ns) + satellite part. None without such rows or bias files.
+    days_dir: the M3 day files of the run's configuration (v0.22.19; see m3_days_dir)."""
     if S is None or not len(S) or "sat_part_ns" not in S:
         return None
-    days_dir = ws.cache_root(results, site, year) / "outputs" / "P3_01" / "days"
+    days_dir = m3_days_dir(results, site, year, days_dir)
     m4 = {}
     fs = (Path(m4_dir).glob(f"bias_m4_{year}*.csv") if m4_dir else
           Path(results).glob(f"{site.upper()}_{year}_*/outputs/P3_02/m4/bias_m4_{year}*.csv"))

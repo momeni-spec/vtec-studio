@@ -151,6 +151,22 @@ if _vr:                                   # zoom year-wide day-of-year / month a
     _VF.savefig = _vzoom
 # --- end of prelude ---
 """
+# v0.22.8: legacy geom.subsolar / local_times have leap=18.0 written in (GPS - UTC since 2017). For cells that use them
+# the default becomes GPS - UTC of each epoch's date (2014: 16 s); a value given by the cell is kept. legacy/src unchanged.
+LEAP_PRELUDE = """# --- VTEC Studio: GPS - UTC of the date in local times (v0.22.8) ---
+try:
+    import geom as _vgeom
+    from vtecstudio.timescale import leap_gps as _vleap
+    if not getattr(_vgeom, "_vtec_leap", False):
+        _vss0, _vlt0 = _vgeom.subsolar, _vgeom.local_times
+        def _vsubsolar(t_gps, leap=None):
+            return _vss0(t_gps, _vleap(t_gps) if leap is None else leap)
+        def _vlocal_times(t_gps, lon, mlon, coeffs, leap=None):
+            return _vlt0(t_gps, lon, mlon, coeffs, _vleap(t_gps) if leap is None else leap)
+        _vgeom.subsolar, _vgeom.local_times, _vgeom._vtec_leap = _vsubsolar, _vlocal_times, True
+except Exception as _ve:                                    # noqa: BLE001
+    print("leap seconds of the date not applied:", _ve)
+"""
 EXAMPLE_STEPS = {"P3_03_C4": 2, "P3_03_C5": 3}
 SAMPLE_DAY_STEPS = {"P3_05_C1"}                    # "on sample days": not every day of a long period     # their OPTIONS 'days' = example days of the figures
 
@@ -453,6 +469,8 @@ def mask_veq_gaps(ctx) -> list:
     if out:
         ctx.log("VEq left empty where the day has no observations (no extrapolation of the daily fit): "
                 + ", ".join(f"DOY {d:03d} {n * 5 // 60} h {n * 5 % 60:02d} min" for d, n in out))
+    from .. import gapfix                     # v0.22.27 (NYAL 2024): offsets / README without the emptied hours
+    gapfix.run(ctx)
     return out
 
 
@@ -566,6 +584,26 @@ READBACK_BAD = ('if len(bad):\n    log.table(bad, "Days failing a check", max_ro
                 '    log.note(f"{len(nod)} day(s) without an observation file have no product files, as expected "\n'
                 '             f"(DOY {\', \'.join(str(int(_d)) for _d in nod.doy)}) - not a read-back failure.", "info")\n'
                 'if len(bad):\n    log.table(bad, "Days failing a check", max_rows=40)')
+# v0.22.24 (HYDE one-day test): the read-back looped over every day of the year ("days expected 365 ... vtec file
+# missing 364 ... [WARN] 364 day(s) fail"). It now checks the chosen days (COTE_DAYS); a year run chooses every day,
+# so its table is the same.
+READBACK_DAYS = [
+    ('for d in range(1, ndays + 1):\n    fv, fq = FIN',
+     '_RBD = [int(_x) for _x in __import__("os").environ.get("COTE_DAYS", "").split(",") if _x] or list(range(1, ndays + 1))\n'
+     'for d in _RBD:  # VTEC Studio v0.22.24: the chosen days\n    fv, fq = FIN'),
+    ('chk = [("days expected", ndays),', 'chk = [("days expected", len(_RBD)),'),
+    ('log.note(f"Read-back PASSED for all {ndays - len(nod)} days with data',
+     'log.note(f"Read-back PASSED for all {len(_RBD) - len(nod)} days with data')]
+# P3_02 Cell 1 with fewer than 5 days: a short period, not bad data (v0.22.24)
+C1_FEW = ('log.note("Fewer than 5 days compared - nothing to analyse.", "bad")',
+          'log.note(f"Fewer than 5 days compared ({len(D)}) - the multi-day analysis needs >= 5 days; the daily '
+          'comparison above is complete (VTEC Studio v0.22.24: a short period, not a data problem).", "info")')
+
+# P3_02 Cell 2 with fewer than 5 M4 days (v0.22.26)
+C2_FEW = ('log.note("Fewer than 5 M4 days - nothing to analyse yet.", "warn")',
+          'log.note(f"Fewer than 5 M4 days ({len(OK)}) - the multi-day analysis (regression of the levels, GIM re-check) '
+          'needs >= 5 days; the M4 days themselves are complete (VTEC Studio v0.22.26: a short period).", "info")')
+
 READBACK_OK = ('log.note(f"Read-back PASSED for all {ndays} days (files, README columns, 5-min grid).", "ok")',
                'log.note(f"Read-back PASSED for all {ndays - len(nod)} days with data (files, README columns, 5-min '
                'grid).", "ok")')
@@ -630,9 +668,75 @@ DDM_CACHE_DTYPE = ('H = pd.read_csv(f_h) if (OPT["use_cache"] and f_h.exists()) 
                    'H = pd.read_csv(f_h, dtype={"flag": str, "src": str}) if (OPT["use_cache"] and f_h.exists()) else None')
 # A change of how the program adapts a cell that changes its RESULTS (tables, columns) - part of the step's code
 # fingerprint, so the step recomputes once on an existing period (plan reason "code").
+# v0.22.8 (WTZZ 2024): P3_02 Cell 1 took the MEAN of the per-satellite deviations as the day's M3 common level, so one
+# corrupt arc (R19 DOY 109, b_M3 -176768 TECU) made L_M3 ~ -4000 on that day, Pearson r -0.04 (Spearman -0.84) and the
+# verdict MIXED. The satellite-days with corrupt arcs (arccheck, the same rules as before M4) are left out of the level
+# test, and when Pearson and Spearman disagree strongly the rank correlation decides (both written in the log).
+C1_LEVEL = ('SBd = SBY[SBY.doy.isin(D.doy)] if len(SBY) else pd.DataFrame(columns=["doy", "sv"])\n',
+            'SBd = SBY[SBY.doy.isin(D.doy)] if len(SBY) else pd.DataFrame(columns=["doy", "sv"])\n'
+            'SBd = _vtec_drop_corrupt(SBd)\n')
+C1_RUSE = ('r_use = f1c.r if f1c is not None and np.isfinite(f1c.r) else (f1.r if f1 is not None else np.nan)\n',
+           'r_use = f1c.r if f1c is not None and np.isfinite(f1c.r) else (f1.r if f1 is not None else np.nan)\n'
+           'r_use = _vtec_r_check(r_use, f1c if (f1c is not None and np.isfinite(f1c.r)) else f1)\n')
+C1_PRELUDE = r'''
+def _vtec_drop_corrupt(SB):
+    """VTEC Studio v0.22.8: satellite-days with corrupt arcs (VTEC_C1_DROP) left out of the common-level test."""
+    import json as _j, os as _o
+    from pathlib import Path as _P
+    f = _o.environ.get("VTEC_C1_DROP", "")
+    if not f or not _P(f).exists() or not len(SB):
+        return SB
+    m = _j.loads(_P(f).read_text(encoding="utf-8"))
+    bad = {(int(d), s) for d, svs in m.items() for s in svs}
+    k = [(int(d), s) in bad for d, s in zip(SB.doy, SB.sv)]
+    if any(k):
+        txt = ", ".join(f"DOY {int(d):03d} {s}" for (d, s), b in zip(zip(SB.doy, SB.sv), k) if b)
+        log.note(f"VTEC Studio: {sum(k)} satellite-day(s) with a corrupt arc left out of the common-level test "
+                 f"(the same rule as before M4; outputs/P3_02/m4/corrupt_arcs_<year>.csv): {txt}", "warn")
+    return SB[[not b for b in k]]
+
+
+def _vtec_r_check(r, f):
+    """VTEC Studio v0.22.8: when Pearson r and Spearman rho disagree strongly (|r - rho| > 0.3 - outliers), the rank
+    correlation decides; both are reported."""
+    import numpy as _n
+    try:
+        rho = float(f["spearman"])
+    except Exception:                                       # noqa: BLE001
+        return r
+    if _n.isfinite(r) and _n.isfinite(rho) and abs(r - rho) > 0.3:
+        log.note(f"VTEC Studio: Pearson r {r:+.2f} and Spearman rho {rho:+.2f} disagree (outlier days) - the verdict "
+                 f"uses Spearman rho {rho:+.2f}.", "warn")
+        return rho
+    return r
+'''
+# v0.22.10 (COTE 2014, no GLONASS in the observation files): the daily status has no GPS-alone - GLONASS-alone
+# columns (batch.py writes them only when both systems are fitted) and P3_01 Cell 3 stopped with KeyError
+# 'GmR_veq_rms_mslm' - every later step was skipped. With one system the columns are added empty (no GmR flag).
+ONE_SYSTEM = ("S = batch.status_table(C)\n",
+              "S = batch.status_table(C)\n"
+              "for _vc in ('GmR_veq_mean_mslm', 'GmR_veq_rms_mslm', 'GmR_veq_mean_p350', 'GmR_veq_rms_p350'):\n"
+              "    if _vc not in S:\n"
+              "        S[_vc] = float('nan')        # VTEC Studio: one satellite system only - no GPS vs GLONASS test\n")
+# v0.22.16 (N12, KIR0 2024): the GIM re-check of P3_02 Cell 2 warned "M4 does not remove the level noise" because the
+# day-to-day correlation of (M4 - GIM) with the M3 level was +0.41 - but its slope was only 0.10 (a tenth of the M3
+# level wander, ~0.3 TECU) and the scatter had dropped from 2.43 to 0.80 TECU, at the GIM's own floor. A correlation
+# alone is not the test: the remaining dependence must also be LARGE. Accepted when the scatter drops and either
+# |r| < 0.3 or |slope| < 0.15. No result changes (only the verdict text), so the step's fingerprint is not changed.
+M4_RECHECK = ("    good = abs(r4) < 0.3 and s4 < s3\n",
+              "    _row = fr.loc['M4 - GIM vs M3 level, day-to-day']\n"
+              "    _k4 = float(_row['slope_ols']) if 'slope_ols' in fr.columns else float('nan')\n"
+              "    _t4 = float(_row['slope_ts']) if 'slope_ts' in fr.columns else _k4   # v0.22.22: robust (Theil-Sen)\n"
+              "    _q4 = float(_row['spearman']) if 'spearman' in fr.columns else r4\n"
+              "    good = s4 < s3 and (abs(r4) < 0.3 or abs(_k4) < 0.15 or abs(_q4) < 0.3 or abs(_t4) < 0.15)   # VTEC Studio v0.22.16 (N12), v0.22.22\n"
+              "    print(f\"[VTEC Studio v0.22.22] GIM re-check rule: the scatter must drop (M3 {s3:.2f} -> M4 {s4:.2f}) and \"\n"
+              "          f\"the remaining dependence on the M3 level must be small: |r| < 0.3 or |slope| < 0.15, ordinary or \"\n"
+              "          f\"robust (r {r4:+.2f}, Spearman {_q4:+.2f}, slope {_k4:+.3f}, Theil-Sen slope {_t4:+.3f} TECU per TECU; \"\n"
+              "          f\"the robust values are not moved by one broken day)\")\n")
 ADAPT_REV = {"P3_05_C1": "\n# VTEC Studio adaptation: v0.21.18 crossing note\n",
              "P3_05_C2": "\n# VTEC Studio adaptation: v0.21.18 crossing note\n",
-             "P3_03_C2": "\n# VTEC Studio adaptation: v0.22.3 quiet-window fallback\n"}
+             "P3_03_C2": "\n# VTEC Studio adaptation: v0.22.3 quiet-window fallback\n",
+             "P3_02_C1": "\n# VTEC Studio adaptation: v0.22.8 corrupt satellite-days out of the level test; Spearman check\n"}
 
 
 def cross_note(code: str) -> tuple[str, int]:
@@ -664,7 +768,14 @@ EMPTY_EXCLUDE = [
 EMPTY_EXCLUDE += [
     ('use = (V.in_span == 1) & V[SER].notna() & (~V.flag if OPT["exclude_flagged"] else True)\n',
      'use = (V.in_span == 1) & V[SER].notna() & (~V.flag if OPT["exclude_flagged"] else True)\n'
-     'SEAS = {_k: _v for _k, _v in SEAS.items() if (use & (V.season == _k)).any()}  # VTEC Studio: seasons with days\n'),
+     'SEAS_ALL_ = dict(SEAS)\n'
+     'SEAS = {_k: _v for _k, _v in SEAS.items() if (use & (V.season == _k)).any()}  # VTEC Studio: seasons with days\n'
+     'if not SEAS and OPT["exclude_flagged"]:  # VTEC Studio v0.22.23 (HYDE, 1 day): every day flagged\n'
+     '    use = (V.in_span == 1) & V[SER].notna()\n'
+     '    SEAS = {_k: _v for _k, _v in SEAS_ALL_.items() if (use & (V.season == _k)).any()}\n'
+     '    OPT["exclude_flagged"] = False\n'
+     '    log.note("Fig 14b: every day of the period is flagged - the seasonal curves use the flagged days "\n'
+     '             "(otherwise there would be no curve); read them with the flags in mind.", "warn")\n'),
     ('("UT (h)", "mean local time at COTE (h)", "magnetic local time at COTE (h)")',
      '("UT (h)", f"mean local time at {SITE} (h)", f"magnetic local time at {SITE} (h)")')]
 
@@ -730,7 +841,8 @@ def gim_folder(ctx, year: int):
 # use_cache / overwrite). v0.21.12: the final OPTIONS of every cell with such caches are recorded; when they differ
 # from the record - or there is no record yet - the cell's caches are rebuilt (workspace.FORCE_OPTS).
 OPT_RECORD_IGNORE = {"formats", "dpi"}
-CACHE_STEPS = {"P3_03_C4", "P3_03_C5", "P3_03_C6"}       # caches that are cheap to rebuild: no record = rebuild once
+CACHE_STEPS = {"P3_03_C4", "P3_03_C5", "P3_03_C6",       # caches that are cheap to rebuild: no record = rebuild once
+               "P3_05_C1", "P3_05_C2"}                   # (P3_05: caches made before v0.22.7 may hold COTE's position)
 
 
 def _opt_record_file(root: Path, step_id: str) -> Path:
@@ -744,6 +856,67 @@ def _opt_record_file(root: Path, step_id: str) -> Path:
 # per-day product file); any change rebuilds the caches. HIGHRATE is an input of Cell 6 only (Cell 5 writes it).
 CACHE_INPUTS = {"P3_03_C4": ("FINAL",), "P3_03_C5": ("FINAL",), "P3_03_C6": ("FINAL", "FINAL/HIGHRATE")}
 INPUT_KEY = "_input_files"
+
+# v0.22.7 (N3): P3_05 Cells 1-2 keep PER-DAY caches (height fits; GIM scans) whose own check holds neither the station
+# position (rec_xyz) nor the input files. A changed position or option now rebuilds them (FORCE_OPTS 'force'); a
+# changed input day (e.g. M4 recomputed for WTZZ DOY 109 after the corrupt-arc removal) redoes only THAT day's cache.
+# {step: ((input folder, input name regex), (cache folder, cache name regex))}; both regexes catch (year)(doy).
+DAY_CACHES = {
+    "P3_05_C1": (("P3_01/days", r"^tec_(\d{4})(\d{3})\.csv\.gz$"),
+                 ("P3_05", r"^height_(?:bias|veq|fit)_(\d{4})(\d{3})\.(?:csv|json)$")),
+    "P3_05_C2": (("FINAL", r"^[A-Za-z0-9]{4}_(\d{4})(\d{3})_vtec\.csv\.gz$"),
+                 ("P3_05/scan", r"^scan_(\d{4})(\d{3})\.csv$")),
+}
+DAY_KEY = "_day_inputs"
+
+
+def day_input_sigs(root: Path, sid: str) -> dict:
+    """{'YYYYDDD': [size, mtime]} of the per-day input files of a step with per-day caches."""
+    if sid not in DAY_CACHES:
+        return {}
+    (sub, pat), _ = DAY_CACHES[sid]
+    out = {}
+    try:
+        for p in (root / "outputs" / Path(sub)).iterdir():
+            m = re.match(pat, p.name)
+            if m and p.is_file():
+                st = p.stat()
+                out[m.group(1) + m.group(2)] = [st.st_size, int(st.st_mtime)]
+    except OSError:
+        pass
+    return out
+
+
+def prune_day_caches(root: Path, sid: str, now_sigs: dict) -> list[str]:
+    """Remove the per-day cache files of the days whose input file changed (or is gone, or has no record) since the
+    caches were made. Without any record nothing is removed here (the whole step is rebuilt once instead).
+    Returns the days ('YYYYDDD') whose caches were removed."""
+    if sid not in DAY_CACHES:
+        return []
+    try:
+        rec = json.loads(_opt_record_file(root, sid).read_text(encoding="utf-8")).get(DAY_KEY)
+    except (OSError, ValueError, AttributeError):
+        rec = None
+    if not isinstance(rec, dict):
+        return []
+    _, (sub, pat) = DAY_CACHES[sid]
+    gone = set()
+    try:
+        files = list((root / "outputs" / Path(sub)).iterdir())
+    except OSError:
+        return []
+    for p in files:
+        m = re.match(pat, p.name)
+        if not (m and p.is_file()):
+            continue
+        k = m.group(1) + m.group(2)
+        if k not in now_sigs or rec.get(k) != now_sigs[k]:
+            try:
+                p.unlink()
+                gone.add(k)
+            except OSError:
+                pass
+    return sorted(gone)
 
 
 def input_signature(root: Path, sid: str) -> dict | None:
@@ -771,17 +944,19 @@ def opts_changed(ctx, root: Path, overrides: dict | None) -> str:
     sid = ctx.step_id
     if sid not in ws.FORCE_OPTS:
         return ""
-    ign = OPT_RECORD_IGNORE | ({"days"} if sid in EXAMPLE_STEPS else set())
+    ign = OPT_RECORD_IGNORE | ({"days"} if sid in EXAMPLE_STEPS or sid in DAY_CACHES else set())
     now = {k: v for k, v in (overrides or {}).items() if k not in ign}
     sig = input_signature(root, sid)
     if sig is not None:
         now[INPUT_KEY] = sig
+    day_sigs = day_input_sigs(root, sid) if sid in DAY_CACHES else None
     f = _opt_record_file(root, sid)
-    ctx.shared.setdefault("opt_records", {})[sid] = (f, now)
+    ctx.shared.setdefault("opt_records", {})[sid] = (f, {**now, DAY_KEY: day_sigs} if day_sigs is not None else now)
     try:
         old = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return "first run with a record of its options: its own caches are rebuilt once" if sid in CACHE_STEPS else ""
+    old = {k: v for k, v in old.items() if k != DAY_KEY}      # per-day inputs: handled day by day (prune_day_caches)
     diff = sorted(k for k in set(old) | set(now) if json.dumps(old.get(k), sort_keys=True, default=str)
                   != json.dumps(now.get(k), sort_keys=True, default=str))
     if INPUT_KEY in diff:
@@ -806,6 +981,41 @@ def other_steps_figure(name: str, others: set[str]) -> bool:
     return any(name.startswith(f"{x}_") for x in others)
 
 
+def c1_corrupt_file(ctx, root: Path, year: int) -> str:
+    """P3_02 Cell 1 (v0.22.8): satellite-days with a corrupt arc (arccheck rules; switch reject_corrupt_arcs of
+    P3_02_C2) -> outputs/P3_02/corrupt_satdays_C1_<year>.json ('' = none or switched off)."""
+    from .. import arccheck
+    if not bool(ctx.options("P3_02_C2").get("reject_corrupt_arcs", True)):
+        ctx.log("corrupt satellite-days kept in the common-level test (removal switched off in P3_02_C2)")
+        return ""
+    doys = [d.timetuple().tm_yday for d in ctx.recipe.dates() if d.year == year]
+    try:
+        from .. import m4fix                                        # v0.22.11: windows bounded by receiver steps
+        try:
+            S = m4fix.steps_for(root, year, doys, m4fix.options(ctx))
+            steps = [int(x) for x in S.doy] if len(S) else []
+        except Exception:                                            # noqa: BLE001
+            steps = []
+        F = arccheck.find(root / "outputs" / "P3_01" / "days", year, doys, steps)
+    except Exception as e:                                           # noqa: BLE001 - never stop C1 for the check
+        ctx.log(f"corrupt-arc check for the level test not made: {type(e).__name__}: {e}")
+        return ""
+    m: dict = {}
+    for r in F[F.action == "remove"].itertuples():
+        m.setdefault(str(int(r.doy)), [])
+        if r.sv not in m[str(int(r.doy))]:
+            m[str(int(r.doy))].append(r.sv)
+    out = root / "outputs" / "P3_02"
+    out.mkdir(parents=True, exist_ok=True)
+    f = out / f"corrupt_satdays_C1_{year}.json"
+    f.write_text(json.dumps(m, indent=1), encoding="utf-8")
+    n = sum(len(v) for v in m.values())
+    ctx.log(f"corrupt satellite-days left out of the common-level test: {n}" +
+            (" (" + ", ".join(f"DOY {int(d):03d} {'/'.join(v)}" for d, v in sorted(m.items(), key=lambda x: int(x[0]))[:12])
+             + (" ..." if len(m) > 12 else "") + ")" if n else ""))
+    return str(f) if n else ""
+
+
 def run_cell(ctx, spec: str, figures: list[str], overrides: dict | None = None,
              sections: dict[str, str] | None = None, all_figures: list[str] | None = None,
              patches: list[tuple[str, str, str]] | None = None) -> dict:
@@ -813,27 +1023,65 @@ def run_cell(ctx, spec: str, figures: list[str], overrides: dict | None = None,
     root = ctx.year_root(year)
     if spec.startswith("P3_03_export#") and ctx.step_id != "P3_03_C1":
         mask_veq_gaps(ctx)                    # also when the export step was taken from the cache
+        from .. import negflag                # v0.22.11: neg_flag per epoch (never clipped), after the masking
+        negflag.apply(ctx, e4=ctx.step_id == "P3_03_C6")
     code = cell_source(spec)
     for pat, repl, what in (patches or []):
         code = patch(code, pat, repl, what)
         ctx.log(f"cell adapted: {what}")
     code = with_year(code, year)
     reject_env = None
+    m4fix_env = None
     if ctx.step_id == "P3_02_C2" and arccheck_CALL()[0] in code:      # v0.22.4: corrupt arcs before M4
-        from .. import arccheck
+        from .. import arccheck, m4fix
         on = bool(ctx.options("P3_02_C2").get("reject_corrupt_arcs", True))
+        doys_y = [d.timetuple().tm_yday for d in ctx.recipe.dates() if d.year == year]
+        steps = []
+        try:                                                         # v0.22.11: receiver steps, iterative M4
+            m4fix_env = m4fix.prepare(root, year, doys_y, m4fix.options(ctx), ctx.log)
+            steps = json.loads(m4fix_env["VTEC_M4_STEPS"])
+        except Exception as e:                                       # noqa: BLE001 - never stop M4 for the check
+            _o = m4fix.options(ctx)
+            m4fix_env = {"VTEC_M4_STEPS": "[]", "VTEC_M4_ITER": "1" if _o["m4_iterate"] else "0",
+                         "VTEC_M4_WIDEN": json.dumps(list(m4fix.WIDEN) if _o["m4_ref_widen"] else [])}
+            ctx.log(f"receiver-step check not made: {type(e).__name__}: {e}")
         try:
-            rf, _ch = arccheck.prepare(root, year, [d.timetuple().tm_yday for d in ctx.recipe.dates()
-                                                    if d.year == year], on, ctx.log, ctx.recipe.site.upper())
+            rf, _ch = arccheck.prepare(root, year, doys_y, on, ctx.log, ctx.recipe.site.upper(), steps)
         except Exception as e:                                       # noqa: BLE001 - never stop M4 for the check
             rf = None
             ctx.log(f"corrupt-arc check not made: {type(e).__name__}: {e}")
-        code = code.replace(*arccheck.CALL)
+        code = m4fix.adapt(code.replace(*arccheck.CALL))
+        try:                                                         # v0.22.25 (B1): neighbouring cached days
+            _cx = m4fix.apply_context(root, ctx.cache_root(year), year, doys_y,
+                                      bool(ctx.options("P3_02_C2").get("m4_context", True)), ctx.log)
+            for a, b in m4fix.CONTEXT_PATCH:
+                if code.count(a) != 1:
+                    raise RuntimeError(f"pattern not found once: {a.strip()[:50]}")
+                code = code.replace(a, b)
+            m4fix_env["VTEC_M4_CONTEXT"] = json.dumps(_cx)
+        except Exception as e:                                       # noqa: BLE001 - never stop M4 for the context
+            ctx.log(f"neighbouring cached days not used: {type(e).__name__}: {e}")
+        ctx.log("cell adapted: iterative M4 against a prior conflict, 31-day window bounded by receiver-bias steps "
+                "(v0.22.11), wider reference window for satellites without a prior (v0.22.15)")
         reject_env = str(rf) if rf else ""
+        if M4_RECHECK[0] in code:                                    # v0.22.16 (N12)
+            code = code.replace(*M4_RECHECK)
+            ctx.log("cell adapted: GIM re-check accepts M4 when the scatter drops and the remaining dependence on the "
+                    "M3 level is small (|r| < 0.3 or |slope| < 0.15; v0.22.22 also robust: Spearman, Theil-Sen) - "
+                    "v0.22.16")
+    c1_env = None
+    if ctx.step_id == "P3_02_C1" and C1_LEVEL[0] in code:           # v0.22.8: corrupt satellite-days
+        c1_env = c1_corrupt_file(ctx, root, year)
+        code = code.replace(*C1_LEVEL).replace(*C1_RUSE)
+    if ONE_SYSTEM[0] in code:
+        code = code.replace(*ONE_SYSTEM)
     for a, b in EMPTY_EXCLUDE:                 # cells that assume COTE's excluded GIM days exist
         code = code.replace(a, b)
     code = code.replace(*QUIET_FULL).replace(*QUIET_FALLBACK).replace(*README_OBS).replace(*README_XYZ)
     code = code.replace(*LEVEL_NOTE).replace(*READBACK_BAD).replace(*READBACK_OK).replace(*DDM_CACHE_DTYPE)
+    for a, b in READBACK_DAYS:                # after READBACK_OK (its text is replaced again here)
+        code = code.replace(a, b)
+    code = code.replace(*C1_FEW).replace(*C2_FEW)
     if ctx.step_id in CROSS_NOTE_STEPS:
         code, n = cross_note(code)
         ctx.log(f"cell adapted: height grid without a zero crossing explained (H_cross_note; {n} line(s))")
@@ -874,6 +1122,9 @@ def run_cell(ctx, spec: str, figures: list[str], overrides: dict | None = None,
     from .. import arccheck as _arc
     code = (PRELUDE + (OBS_PRELUDE if obs_redirect else "") + _params.PRELUDE + _figio.PRELUDE + _prov.SRC
             + (_arc.PRELUDE if reject_env is not None else "")
+            + (_m4fix_prelude() if m4fix_env is not None else "")
+            + (LEAP_PRELUDE if ("local_times" in code or "subsolar" in code) else "")
+            + (C1_PRELUDE if c1_env is not None else "")
             + f"\nSITE = {ctx.recipe.site.upper()!r}\n"
             + with_opt_overrides(code))
     pos_keys = [k for k in POSITION_KEYS if f'"{k}"' in code]
@@ -935,6 +1186,12 @@ def run_cell(ctx, spec: str, figures: list[str], overrides: dict | None = None,
     if why:
         overrides = {**(overrides or {}), **ws.FORCE_OPTS.get(ctx.step_id, {})}
         ctx.log(f"recomputes everything for the period ({why})")
+    elif ctx.step_id in DAY_CACHES:
+        rec = ctx.shared.get("opt_records", {}).get(ctx.step_id)
+        redo = prune_day_caches(root, ctx.step_id, (rec[1].get(DAY_KEY) if rec else None) or {})
+        if redo:
+            ctx.log(f"input files of {len(redo)} day(s) changed since their cached results were made - only these "
+                    f"days are redone: DOY " + ", ".join(k[4:] for k in redo[:20]) + (" ..." if len(redo) > 20 else ""))
     sdir = ctx.run_dir / "executed_cells"
     sdir.mkdir(parents=True, exist_ok=True)
     script = sdir / f"{ctx.step_id}.py"
@@ -950,6 +1207,10 @@ def run_cell(ctx, spec: str, figures: list[str], overrides: dict | None = None,
     env.pop("VTEC_PLOT_RANGE", None)
     if reject_env is not None:
         env["VTEC_REJECT_ARCS"] = reject_env
+    if m4fix_env is not None:
+        env.update(m4fix_env)
+    if c1_env is not None:
+        env["VTEC_C1_DROP"] = c1_env
     # pandas >= 2.2 with an old optional 'bottleneck' prints a 2-line UserWarning at every cell start (harmless: pandas
     # then does not use bottleneck). v0.21.11: not repeated in every step of the log.
     env["PYTHONWARNINGS"] = ",".join([w for w in [env.get("PYTHONWARNINGS", "")] if w] +
@@ -1024,6 +1285,9 @@ def run_cell(ctx, spec: str, figures: list[str], overrides: dict | None = None,
         _tt.sleep(3)
     if rc and not ctx.cancel.is_set():
         raise RuntimeError(f"the cell stopped with an error (code {rc}): " + " | ".join(tail[-2:]))
+    if not ctx.cancel.is_set() and ctx.step_id == "P3_03_C5":       # v0.22.11: neg_flag of the new E4 files
+        from .. import negflag
+        negflag.apply(ctx, e4=True)
     if not ctx.cancel.is_set():
         save_opt_record(ctx)                 # only after a complete run: the caches now match these options
     _logs_station_text(root / "outputs" / "logs", site, t_start)
@@ -1054,7 +1318,18 @@ def run_cell(ctx, spec: str, figures: list[str], overrides: dict | None = None,
                     pass
     if kept:
         ctx.log(f"figures in {fdir}: " + ", ".join(kept))
+    if not ctx.cancel.is_set():                  # v0.22.24 (HYDE: F25c ticked, silently not made)
+        made = {x for x in (all_figures or []) for k in kept if k.startswith(f"{x}_")}
+        for fid in figures:
+            if fid not in made:
+                ctx.log(f"{fid} ticked but not drawn: the cell found nothing to draw for it in this period "
+                        "(see the cell's own lines above for the reason)")
     return {"figures": len(kept), "unticked_removed": removed}
+
+
+def _m4fix_prelude() -> str:
+    from .. import m4fix
+    return m4fix.PRELUDE
 
 
 def arccheck_CALL():

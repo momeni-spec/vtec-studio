@@ -18,6 +18,8 @@ P3_03_T figures (the display range of panel 4, else the whole period):
   FT1  VEq of every chosen model and geometry, the GIM, and the 1-sigma band of M4
   FT2  VTEC per satellite (M4 MSLM, 5-min means of the rows kept by the fit) with VEq M4
   FT3  E4 every 30 s with its 1-sigma band and VEq M4 (if the E4 step ran)
+  (v0.22.11: FT1-FT3 have the zero line, significantly negative points (neg_flag 2) marked, days whose M4 is not usable
+  shaded (day-health rules); option clip_zero draws values below 0 at 0 - display only, default off)
   FT4  ROTI: median and 90th percentile over satellites (5 min) and the number of satellites (if the ROTI step ran)
 """
 from __future__ import annotations
@@ -52,15 +54,16 @@ def period_days(ctx, use_range: bool):
 def in_range(df: pd.DataFrame, rng, col: str = "t_gps") -> pd.DataFrame:
     if rng is None:
         return df
-    a, b = figio.range_tgps(rng)                     # the 18-s GPST-UTC offset is not allowed to drop a grid epoch:
-    a, b = a - storm.LEAP, b - storm.LEAP            # 12:00 UTC keeps the 12:00:00 GPST epoch (= 11:59:42 UTC)
+    a, b = figio.range_tgps(rng)                     # the GPST-UTC offset (18 s since 2017) is not allowed to drop a grid epoch:
+    a, b = a - storm.leap_gps(a), b - storm.leap_gps(b)   # 12:00 UTC keeps the 12:00:00 GPST epoch (= 11:59:42 UTC)
     return df[(df[col] >= a) & (df[col] < b)]
 
 
 def time_columns(df: pd.DataFrame, scale: str) -> pd.DataFrame:
     """Date columns in front (from t_gps): time_<scale>, year, month, day, hour, minute, second, doy."""
-    shift = storm.LEAP if scale == "UTC" else 0
-    t = pd.to_datetime(storm.GPS0) + pd.to_timedelta(df.t_gps.to_numpy(float) - shift, unit="s")
+    tg = df.t_gps.to_numpy(float)
+    shift = storm.leap_gps(tg) if scale == "UTC" else 0           # v0.22.8: GPS - UTC of each epoch's date
+    t = pd.to_datetime(storm.GPS0) + pd.to_timedelta(tg - shift, unit="s")
     t = pd.DatetimeIndex(t)
     front = pd.DataFrame({f"time_{scale.lower()}": t.strftime("%Y-%m-%d %H:%M:%S"), "year": t.year, "month": t.month,
                           "day": t.day, "hour": t.hour, "minute": t.minute, "second": t.second, "doy": t.day_of_year},
@@ -96,10 +99,13 @@ class Writer:
     """Appends day tables to one CSV (gzip if the name ends with .gz)."""
 
     def __init__(self, path: Path):
-        self.path, self.rows, self.fh = path, 0, None
+        self.path, self.rows, self.fh, self.cols = path, 0, None, None
 
     def add(self, df: pd.DataFrame, float_format="%.4f"):
+        if self.cols is not None and list(df.columns) != self.cols:   # v0.22.11: one header for every day (a day
+            df = df.reindex(columns=self.cols)                        # with another column set broke the CSV)
         if self.fh is None:
+            self.cols = list(df.columns)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.fh = gzip.open(self.path, "wt", newline="", encoding="utf-8", compresslevel=3) \
                 if self.path.suffix == ".gz" else \
@@ -143,6 +149,10 @@ def single_csv(ctx):
         raise RuntimeError("no chosen day inside the display range")
     sat = o.get("satellites", "long")
     gz = bool(o.get("compress_satellites", True))
+    clip = bool(o.get("clip_zero", False))
+    if clip:
+        ctx.log("VEq / E4 below 0 clipped to 0 in the single files (display copies; the daily FINAL files and their "
+                "neg_flag are unchanged)")
     W = {}
     if o.get("veq", True):
         W["veq"] = Writer(out / f"{tag}_veq_all_models.csv")
@@ -189,15 +199,18 @@ def single_csv(ctx):
             has_e4 |= E is not None
             if "veq" in W:
                 if E is not None:
-                    e = E[["t_gps", "veq_E4"] + [c for c in ("sdtot_E4", "n_sat", "gE", "gN") if c in E]]
-                    Q = Q.merge(e.rename(columns={"n_sat": "n_sat_E4"}), on="t_gps", how="left")
+                    e = E[["t_gps", "veq_E4"] + [c for c in ("sdtot_E4", "n_sat", "gE", "gN", "neg_flag") if c in E]]
+                    Q = Q.merge(e.rename(columns={"n_sat": "n_sat_E4", "neg_flag": "neg_flag_E4"}), on="t_gps",
+                                how="left")
+                if clip:
+                    Q = clip_zero(Q)
                 Rr = read_roti(root, y, d) if o.get("roti", True) else None
                 if Rr is not None:
                     has_roti = True
                     Q = Q.merge(Rr, on="t_gps", how="left")
                 W["veq"].add(time_columns(in_range(Q, rng), scale))
             if "e4" in W and E is not None:
-                W["e4"].add(time_columns(in_range(E, rng), scale))
+                W["e4"].add(time_columns(in_range(clip_zero(E) if clip else E, rng), scale))
             if "long" in W or "wide" in W:
                 V = in_range(pd.read_csv(fin / f"{site}_{y}{d:03d}_vtec.csv.gz"), rng)
                 if "long" in W:
@@ -218,19 +231,33 @@ def single_csv(ctx):
             ctx.log(f"{w.path.name}: {w.rows} rows, {size_text(w.path)}" +
                     (f" - more rows than Excel can open ({EXCEL_ROWS}); use Python / pandas or the wide file"
                      if w.rows >= EXCEL_ROWS else ""))
-    write_readme(out / "README_SINGLE.txt", site, y, doys, rng, scale, W, has_e4, has_roti, sats_wide)
+    write_readme(out / "README_SINGLE.txt", site, y, doys, rng, scale, W, has_e4, has_roti, sats_wide, clip)
     ctx.log(f"single files of {n_days} days in {out}" + (f" (display range {figio.range_label(rng)})" if rng else ""))
     ctx.progress(1.0, "done")
     return {"days": n_days, "files": len([w for w in W.values() if w.path.exists()])}
 
 
-def write_readme(path, site, y, doys, rng, scale, W, has_e4, has_roti, sats_wide):
+def clip_zero(df: pd.DataFrame) -> pd.DataFrame:
+    """v0.22.11: VEq / E4 values below 0 set to 0 (option clip_zero; display copies only - neg_flag keeps the truth)."""
+    df = df.copy()
+    for c in [c for c in df if c.startswith("veq_")]:
+        v = pd.to_numeric(df[c], errors="coerce")
+        df[c] = v.where(~(v < 0), 0.0)
+    return df
+
+
+def write_readme(path, site, y, doys, rng, scale, W, has_e4, has_roti, sats_wide, clip=False):
     t = f"time_{scale.lower()}"
+    from datetime import date as _d
+    from ..timescale import leap_at
+    lp = leap_at(_d(int(y), 7, 2))            # GPS - UTC of the year (a leap second can only start on 1 Jan / 1 Jul)
+    if leap_at(_d(int(y), 1, 1)) != lp:
+        lp = f"{leap_at(_d(int(y), 1, 1))} (to 30 Jun) / {lp}"
     L = [f"{site} {y} - the VTEC product of DOY {ws.compact_days(doys)} in single files"
          + (f", display range {figio.range_label(rng)}" if rng else ""),
          "The daily files in FINAL are the product (README_*.txt there explains every quantity); these are copies.",
-         f"Time scale: {scale}" + (" (UTC = GPST - 18 s in 2024; t_gps stays GPS seconds)" if scale == "UTC" else
-                                   " (UTC = GPST - 18 s in 2024)") + ". 1 TECU = 1e16 el/m^2. Empty = missing.", "",
+         f"Time scale: {scale}" + (f" (UTC = GPST - {lp} s in {y}; t_gps stays GPS seconds)" if scale == "UTC" else
+                                   f" (UTC = GPST - {lp} s in {y})") + ". 1 TECU = 1e16 el/m^2. Empty = missing.", "",
          "DATE COLUMNS (first in every file)",
          f"  {t:<14} ISO time   year month day hour minute second   doy (day of year)   t_gps (GPS seconds)", ""]
     for k, w in W.items():
@@ -240,15 +267,21 @@ def write_readme(path, site, y, doys, rng, scale, W, has_e4, has_roti, sats_wide
         if k == "veq":
             L += ["  one row per 5-min epoch; columns as in the daily _veq.csv files: veq_<model>_<geometry> (M4 = main",
                   "  product, M3, M0; mslm = CODE MSLM 506.7 km, p350 = 350-km shell), sd_* formal 1-sigma, sdtot_* total",
-                  "  1-sigma, gim / gim_rms = CODE GIM above the station, in_span (use only 1), n_obs, qc_day"]
+                  "  1-sigma, gim / gim_rms = CODE GIM above the station, in_span (use only 1), n_obs, qc_day,",
+                  "  neg_flag (VEq M4 MSLM: 0 not negative, 1 negative but consistent with zero, 2 significantly negative)"]
+            if clip:
+                L.append("  CLIPPED: every veq_* value below 0 was set to 0 in this file (option clip_zero); neg_flag "
+                         "and the daily FINAL files keep the true values")
             if has_e4:
-                L.append("  veq_E4, sdtot_E4, n_sat_E4, gE, gN = E4 (epoch-wise fit with gradients) AT this epoch")
+                L.append("  veq_E4, sdtot_E4, n_sat_E4, gE, gN, neg_flag_E4 = E4 (epoch-wise fit with gradients) AT "
+                         "this epoch")
             if has_roti:
                 L.append("  roti_median, roti_p90, roti_n_sat = ROTI over satellites in the 5-min window STARTING at "
                          "this epoch (TECU/min)")
         elif k == "e4":
             L.append("  E4 every 30 s: veq_E4, sd_E4, sdtot_E4, gE / gN (TECU per 1000 km east / north), n_sat, "
-                     "rms_res, model")
+                     "rms_res, model, neg_flag (0 / 1 / 2 as above, from veq_E4 and sdtot_E4)"
+                     + ("; veq_E4 below 0 CLIPPED to 0 in this file" if clip else ""))
         elif k == "long":
             L.append("  one row per satellite and 30-s epoch: the columns of the daily _vtec.csv.gz files (sv, arc, el, "
                      "az, in_fit, IPP lat / lon, mf, stec_* / vtec_* of every model, used_M4 / used_M3)")
@@ -308,16 +341,52 @@ def time_series(ctx):
 
     tag = f"{y}_DOY{ws.compact_days(doys)}{figio.range_tag(rng)}"
     ok = Q.in_span == 1 if "in_span" in Q else pd.Series(True, index=Q.index)
+    # v0.22.11 (COTE 2014): zero line, significantly negative points marked, days with M4 not usable shaded, and the
+    # option to clip at 0 for display (default off - the values are drawn as they are)
+    from .. import negflag
+    clip = bool(ctx.options("P3_03_T").get("clip_zero", False))
+
+    def disp(v):
+        v = np.asarray(v, float)
+        return np.maximum(v, 0.0) if clip else v
+    bad4 = []
+    try:
+        from .. import dayhealth
+        H = dayhealth.table(root, y)
+        bad4 = [int(d) for d in dayhealth.bad_days(H, "M4").doy if int(d) in set(doys)]
+    except Exception:                                          # noqa: BLE001 - a figure must not stop for this
+        pass
+    if clip:
+        ctx.log("time-series figures: VEq / E4 below 0 drawn at 0 (option clip_zero; the product files are unchanged)")
+
+    def marks(ax, t=None, v=None, sd=None, what="VEq M4"):
+        ax.axhline(0, color="k", lw=0.7, zorder=1)
+        for i, d in enumerate(bad4):
+            t0 = (pd.Timestamp(f"{y}-01-01") + pd.Timedelta(days=d - 1) - pd.Timestamp(storm.GPS0)).total_seconds()
+            a, b = tx(pd.Series([t0, t0 + 86400.0]))
+            ax.axvspan(a, b, color="0.6", alpha=0.18, lw=0, zorder=0,
+                       label="M4 not usable (day_health)" if i == 0 else None)
+        if v is not None:
+            f = negflag.flags(v, sd)
+            k = f == 2
+            if k.any():
+                ax.scatter(tx(pd.Series(np.asarray(t, float)[k])), disp(np.asarray(v, float)[k]), marker="v", s=16,
+                           color="#d7191c", zorder=5, label=f"{what} significantly negative (v + 2 sdtot < 0)")
     if ctx.wants_figure("FT1"):
         fig, ax = plt.subplots(figsize=(12, 4.4))
         if "sdtot_M4_mslm" in Q and Q.veq_M4_mslm.notna().any():
             t, v, s = _gaps(Q.t_gps[ok], Q.veq_M4_mslm[ok], Q.sdtot_M4_mslm[ok])
-            ax.fill_between(tx(t), v - s, v + s, color="#1e5a8a", alpha=0.15, lw=0, label="M4 MSLM ± sdtot")
+            ax.fill_between(tx(t), disp(v - s), disp(v + s), color="#1e5a8a", alpha=0.15, lw=0,
+                            label="M4 MSLM ± sdtot")
         for col, lab, colr in VEQ_MODELS:
             if col in Q and Q[col].notna().any():
                 t, v = _gaps(Q.t_gps[ok], Q[col][ok])
-                ax.plot(tx(t), v, lw=1.4 if col == "veq_M4_mslm" else 0.9, color=colr, label=lab,
+                ax.plot(tx(t), disp(v), lw=1.4 if col == "veq_M4_mslm" else 0.9, color=colr, label=lab,
                         zorder=3 if col == "veq_M4_mslm" else 2)
+        if "veq_M4_mslm" in Q:
+            marks(ax, Q.t_gps[ok], Q.veq_M4_mslm[ok], Q.sdtot_M4_mslm[ok] if "sdtot_M4_mslm" in Q else None)
+        else:
+            marks(ax)
         if "gim" in Q and Q.gim.notna().any():
             t, v = _gaps(Q.t_gps, Q.gim)
             ax.plot(tx(t), v, color="k", lw=0.9, ls="--", label="CODE GIM")
@@ -348,9 +417,10 @@ def time_series(ctx):
                     c = cmapG(0.4 + 0.55 * iG / nG); iG += 1
                 else:
                     c = cmapR(0.4 + 0.55 * iR / nR); iR += 1
-                ax.scatter(tx(k.t5), k.vtec_M4_mslm, s=1.0 if long else 2.0, color=c, lw=0, rasterized=True)
+                ax.scatter(tx(k.t5), disp(k.vtec_M4_mslm), s=1.0 if long else 2.0, color=c, lw=0, rasterized=True)
             t, v = _gaps(Q.t_gps[ok], Q.veq_M4_mslm[ok])
-            ax.plot(tx(t), v, color="k", lw=1.0, label="VEq M4 MSLM")
+            ax.plot(tx(t), disp(v), color="k", lw=1.0, label="VEq M4 MSLM")
+            marks(ax, Q.t_gps[ok], Q.veq_M4_mslm[ok], Q.sdtot_M4_mslm[ok] if "sdtot_M4_mslm" in Q else None)
             ax.scatter([], [], color=cmapG(0.75), s=12, label="GPS satellites")
             ax.scatter([], [], color=cmapR(0.75), s=12, label="GLONASS satellites")
             ax.legend(fontsize=8, loc="upper left")
@@ -366,11 +436,14 @@ def time_series(ctx):
             fig, ax = plt.subplots(figsize=(12, 4.2))
             if "sdtot_E4" in E:
                 t, v, s = _gaps(E.t_gps, E.veq_E4, E.sdtot_E4, gap_s=120)
-                ax.fill_between(tx(t), v - s, v + s, color="#7b3294", alpha=0.15, lw=0, label="E4 ± sdtot")
+                ax.fill_between(tx(t), disp(v - s), disp(v + s), color="#7b3294", alpha=0.15, lw=0,
+                                label="E4 ± sdtot")
             t, v = _gaps(E.t_gps, E.veq_E4, gap_s=120)
-            ax.plot(tx(t), v, color="#7b3294", lw=0.6, label="E4 (30 s)")
+            ax.plot(tx(t), disp(v), color="#7b3294", lw=0.6, label="E4 (30 s)")
             t, v = _gaps(Q.t_gps[ok], Q.veq_M4_mslm[ok])
-            ax.plot(tx(t), v, color="k", lw=1.0, label="VEq M4 MSLM (5 min)")
+            ax.plot(tx(t), disp(v), color="k", lw=1.0, label="VEq M4 MSLM (5 min)")
+            marks(ax, E.t_gps, E.veq_E4, E.sdtot_E4 if "sdtot_E4" in E else (E.sd_E4 if "sd_E4" in E else None),
+                  "E4")
             ax.legend(fontsize=8, loc="upper left")
             ax.set_ylabel("VTEC (TECU)")
             axis(ax)

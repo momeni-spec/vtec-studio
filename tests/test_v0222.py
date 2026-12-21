@@ -147,7 +147,8 @@ def test_global_page_tells_new_station_and_offers_two_options(tmp_path, monkeypa
             await user.should_see("The station's files and receiver")
             assert not (gp.root(out, 2024) / "global_log.txt").exists()
             user.find(marker="nav_global").click()                         # option 2 really runs (via the dialog)
-            user.find(marker="global_again").click()
+            user.find(marker="global_build").click()                       # v0.22.18: Run asks 1 use / 2 run again
+            user.find(marker="global_ask_again").click()
             user.find(marker="global_again_go").click()
             for _ in range(100):
                 await asyncio.sleep(0.2)

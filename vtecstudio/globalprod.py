@@ -67,20 +67,8 @@ THR = {"G": 100.0, "R": 500.0}              # continuity threshold between conse
 GPS_SV = [f"G{p:02d}" for p in range(1, 33)]
 GLO_SV = [f"R{p:02d}" for p in range(1, 25)]
 GPS0 = datetime(1980, 1, 6)
-# GPS - UTC (s) from the date on (IERS leap seconds since 1990)
-LEAPS = [(date(1990, 1, 1), 6), (date(1991, 1, 1), 7), (date(1992, 7, 1), 8), (date(1993, 7, 1), 9),
-         (date(1994, 7, 1), 10), (date(1996, 1, 1), 11), (date(1997, 7, 1), 12), (date(1999, 1, 1), 13),
-         (date(2006, 1, 1), 14), (date(2009, 1, 1), 15), (date(2012, 7, 1), 16), (date(2015, 7, 1), 17),
-         (date(2017, 1, 1), 18)]
-
-
-def leap_seconds(d: date) -> int:
-    """GPS - UTC in seconds on date d."""
-    v = LEAPS[0][1]
-    for d0, s in LEAPS:
-        if d >= d0:
-            v = s
-    return v
+# GPS - UTC (s) from the date on: one table for the whole app (v0.22.8: vtecstudio/timescale.py)
+from .timescale import LEAPS, leap_at as leap_seconds  # noqa: E402,F401
 
 
 def gps_seconds(d: date) -> float:

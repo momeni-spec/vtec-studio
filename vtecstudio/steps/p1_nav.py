@@ -37,7 +37,8 @@ def candidates(ctx, year: int) -> list[Path]:
         folders.append(Path(o["legacy_project"]) / "outputs" / "P1_05")
     cache = ctx.cache_root(year).parent                     # <results>/_cache: other stations of the same year
     if cache.exists():
-        folders += sorted(p / "outputs" / "P1_05" for p in cache.glob(f"*_{year}") if p != ctx.cache_root(year))
+        folders += sorted(p / "outputs" / "P1_05" for p in list(cache.glob(f"*_{year}")) + list(cache.glob(f"*_{year}__*"))
+                          if p != ctx.cache_root(year))           # v0.22.14: caches of other configurations too
     return folders
 
 

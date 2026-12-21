@@ -123,7 +123,8 @@ class Recipe:
 
 
 # figures added after the first versions (a saved choice without 'figures_known' never saw them)
-FIGURES_ADDED = {"FR5": "0.21.0", "FR6": "0.21.0", "FA": "0.21.12", "F04b": "0.21.12", "F05": "0.21.12", "FR7": "0.21.16", "FR8": "0.21.16"}
+FIGURES_ADDED = {"FR5": "0.21.0", "FR6": "0.21.0", "FA": "0.21.12", "F04b": "0.21.12", "F05": "0.21.12", "FR7": "0.21.16", "FR8": "0.21.16",
+                 "FH1": "0.22.16", "FH2": "0.22.16", "FH3": "0.22.16"}
 
 
 def add_new_figures(r: "Recipe", all_ids: list[str]) -> list[str]:

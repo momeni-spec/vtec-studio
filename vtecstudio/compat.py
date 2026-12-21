@@ -94,14 +94,60 @@ def _hatanaka() -> None:
     byte-identical output) takes its place. Nothing changes where the real package loads."""
     import sys
     if "hatanaka" in sys.modules:
+        _guard(sys.modules["hatanaka"])
         return
     try:
         import hatanaka  # noqa: F401
     except Exception as e:                                             # noqa: BLE001
-        from . import crinex
-        for k in [k for k in sys.modules if k == "hatanaka" or k.startswith("hatanaka.")]:
-            sys.modules.pop(k, None)
-        sys.modules["hatanaka"] = crinex.stand_in(f"{type(e).__name__}: {e}")
+        _use_stand_in(e)
+        return
+    _guard(hatanaka)
+
+
+def _use_stand_in(e: BaseException):
+    import sys
+    from . import crinex
+    for k in [k for k in sys.modules if k == "hatanaka" or k.startswith("hatanaka.")]:
+        sys.modules.pop(k, None)
+    m = crinex.stand_in(f"{type(e).__name__}: {e}")
+    sys.modules["hatanaka"] = m
+    return m
+
+
+def is_blocked(e: BaseException) -> bool:
+    """True for a Windows policy refusing to run / load a program file (Application Control, Smart App Control,
+    group policy, antivirus), not for an ordinary input/output error."""
+    if getattr(e, "winerror", None) in (4551, 1260, 225, 4556):
+        return True
+    m = str(e).lower()
+    return any(s in m for s in ("application control", "blocked this file", "smart app control",
+                                "blocked by group policy", "contains a virus"))
+
+
+def _guard(mod) -> None:
+    """v0.22.17 (SOD3 2024, 16 Dec 2026): the hatanaka package imported, but Windows refused to START its crx2rnx
+    program ('OSError: [WinError 4551] An Application Control policy has blocked this file') - L2.5 and L2.8 stopped;
+    the v0.21.14 stand-in only covered a failed import. Now the first such refusal switches to the built-in decoder
+    (same text, byte by byte) for the rest of the run; any other error is raised as before."""
+    if getattr(mod, "VTEC_STAND_IN", "") or getattr(mod, "_vtec_guard", False):
+        return
+    import sys
+    for name in ("decompress", "crx2rnx", "rnx2crx"):
+        orig = getattr(mod, name, None)
+        if orig is None:
+            continue
+
+        def wrapped(*a, _orig=orig, _name=name, **k):
+            try:
+                return _orig(*a, **k)
+            except OSError as e:
+                if not is_blocked(e):
+                    raise
+                cur = sys.modules.get("hatanaka")
+                stand = cur if getattr(cur, "VTEC_STAND_IN", "") else _use_stand_in(e)
+                return getattr(stand, _name)(*a, **k)
+        setattr(mod, name, wrapped)
+    mod._vtec_guard = True
 
 
 def notices() -> list[str]:

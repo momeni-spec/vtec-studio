@@ -249,6 +249,9 @@ exist (polar regions, oceans). It is a reference, not the truth; the program nev
   (P3_03 Cell 1): the robust day-to-day sd of the daily mean (VEq - GIM) after a 31-day running median is removed.
   It is the honest uncertainty of the level of one day.
 - E4: `sd_E4` (section 7) and `sdtot_E4` $=\sqrt{\sigma_{E4}^2+L_{M4}^2}$.
+- `neg_flag` (v0.22.11; VEq M4 MSLM and E4): 0 = not negative, 1 = negative but consistent with zero
+  ($v<0$, $v+2\,\mathrm{sdtot}\ge 0$), 2 = significantly negative ($v+2\,\mathrm{sdtot}<0$). Values are never clipped;
+  a day with a value below $-\max(5,\,3\,\mathrm{sdtot})$ is "not usable" in the day-health table.
 
 ---
 

@@ -156,6 +156,8 @@ steps:
          choices: {auto: "Measured on this station's own data (never below the built-in reference model)",
                    cote: "The built-in reference model for every station"}}
       - {name: remeasure_noise, label: "Measure the station's noise model again", type: bool, default: false}
+      - {name: ref_days_around, label: "Short period (fewer than 31 days): also process reference days around it, for the M4 bias reference only (no product, no figure of those days; days without an observation file are skipped) - v0.22.26", type: choice, default: "0",
+         choices: {"0": "off - only the chosen days", "15": "+-15 days around the period", "30": "+-30 days around the period"}}
   - id: P3_01_C3
     phase: P3_01
     title: "Quality flags of the period"
@@ -198,6 +200,11 @@ steps:
     options:
       - {name: force, label: "Recompute days already done", type: bool, default: false}
       - {name: reject_corrupt_arcs, label: "Remove corrupt arcs before M4 (clear cases only: impossible levels or a satellite bias far off its 31-day median; logged; M3 unchanged) - v0.22.4", type: bool, default: true}
+      - {name: m4_iterate, label: "Iterative M4 when the day's data disagree with the 31-day bias prior (prior_z_rms > 2): leave out the satellite most off its prior and fit again, at most 3 times; logged (m4_iter_<year>.csv) - v0.22.11", type: bool, default: true}
+      - {name: rx_step_detect, label: "Find receiver-bias steps (receiver or firmware change) in the daily M3 common level; the 31-day window does not cross them (rx_steps_<year>.csv) - v0.22.11", type: bool, default: true}
+      - {name: rx_step_dates, label: "Receiver-bias steps you know (site log), e.g. 2014-11-05, 2014-312 or 312; empty = none", type: text, default: ""}
+      - {name: m4_ref_widen, label: "Wider bias reference: a satellite with fewer than 10 unflagged days in DOY +-15 takes its prior from +-30, then +-45 days (same receiver segment, never across a step; logged per day). Off = such satellites stay free and M4 equals M3 there - v0.22.15", type: bool, default: true}
+      - {name: m4_context, label: "Bias reference also from neighbouring days already processed in the daily cache (same station, year and settings; up to +-45 days around the period; flagged neighbours left out; listed in the log). For short periods: M4 gets a reference without new processing - v0.22.25", type: bool, default: true}
     depends_on: [P3_01_C3]
     needs_model: [M4, E4]
     minutes_per_day: 0.3
@@ -306,6 +313,27 @@ steps:
       - {id: FR6, title: "Rate of TEC (|ROT| 30 s, 90th percentile) by day and UT"}
       - {id: FR7, title: "ROTI of every satellite through a stretch of days, share >= threshold per day (Nguyen 2022 Fig 8)"}
       - {id: FR8, title: "One day: ROT and ROTI of every satellite, share >= threshold (Nguyen 2022 Fig 4)"}
+  - id: P3_03_H
+    phase: P3_03
+    title: "ROTI-H: hourly ROTI after Kermarrec (extra ROTI method)"
+    what: "An extra ROT / ROTI method (P3_03_R is unchanged): GPS carrier-phase ROT at elevation >= 30 deg, ROTI over 5-min blocks, hourly median over satellites and intervals (hours with >= 10 values), classes 0.1 / 0.3 / 0.6 / 1.0 / 1.5 TECU/min, and each hour as a ratio to the station's own quiet reference (running DOY +-15 days, hours with ROTI < 0.3)."
+    kind: science
+    depends_on: [P3_03_C1]
+    minutes_per_day: 0.03
+    options:
+      - {name: el_min, label: "Elevation mask (deg); 30 = the method (keeps multipath and long slant paths out)", type: number, default: 30}
+      - {name: systems, label: "Satellites", type: choice, default: G,
+         choices: {G: "GPS only (the method)", GR: "GPS + GLONASS"}}
+      - {name: min_rot, label: "ROT values needed in a 5-min block (of 10 at 30 s)", type: number, default: 6}
+      - {name: min_hour_values, label: "Satellite-interval pairs needed for an hourly value", type: number, default: 10}
+      - {name: class_bounds, label: "Class bounds (TECU/min), comma-separated", type: text, default: "0.1, 0.3, 0.6, 1.0, 1.5"}
+      - {name: quiet_max, label: "Quiet hour: hourly ROTI below (TECU/min)", type: number, default: 0.3}
+      - {name: ref_half_days, label: "Quiet reference: running window of +- this many days around each day", type: number, default: 15}
+      - {name: min_ref_days, label: "Quiet days needed at an hour for a reference", type: number, default: 3}
+    figures:
+      - {id: FH1, title: "ROTI-H: hourly ROTI classes by day and UT"}
+      - {id: FH2, title: "ROTI-H: ratio to the station's quiet reference by day and UT"}
+      - {id: FH3, title: "ROTI-H: hourly ROTI through the period and hours per class"}
   - id: P3_03_S
     phase: P3_03
     title: "Single CSV files of the period"
@@ -331,6 +359,7 @@ steps:
                    ramp: "Also continuity columns veq_..._cont (the 00 UT step removed by 3-h ramps; originals kept)"}}
       - {name: range, label: "Time span", type: choice, default: period,
          choices: {period: "The whole chosen period", display: "The display range of panel 4"}}
+      - {name: clip_zero, label: "Clip VEq / E4 below 0 to 0 in these files (display only; the daily FINAL files are never clipped and neg_flag stays) - v0.22.11", type: bool, default: false}
   - id: P3_03_T
     phase: P3_03
     title: "Time series of the product (display range)"
@@ -339,6 +368,8 @@ steps:
     depends_on: [P3_03_C1]
     after: [P3_03_C5, P3_03_R]
     minutes_per_day: 0.01
+    options:
+      - {name: clip_zero, label: "Clip at 0 for display (default off: negative VEq is drawn as it is, with the zero line; significantly negative points are marked in any case) - v0.22.11", type: bool, default: false}
     figures:
       - {id: FT1, title: "VEq of every model and the GIM, with the M4 1-sigma band"}
       - {id: FT2, title: "VTEC per satellite (M4) with VEq"}

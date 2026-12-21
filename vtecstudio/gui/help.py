@@ -143,6 +143,15 @@ SATS = """
 - **ROTI of the period** (P3_03_R): ROT / ROTI on every chosen day (same definition as the Storm page): FR1 ROTI by
   day and UT, FR2 keogram, FR3 occurrence of ROTI above a threshold by magnetic local time and magnetic latitude,
   FR4 daily ROTI and VTEC level; tables in `outputs\\ROTI`.
+- **ROTI-H, hourly ROTI after Kermarrec** (P3_03_H, an extra method; P3_03_R is unchanged): GPS satellites above 30 deg,
+  ROT from the carrier phase every 30 s, ROTI = sqrt(<ROT^2> - <ROT>^2) over 5-min blocks (at least 6 values, no step
+  removal), hourly value = median over satellites and intervals (hours with at least 10 values). Hours are sorted into
+  classes bounded at 0.1, 0.3, 0.6, 1.0 and 1.5 TECU/min (below 0.1 the receiver's phase noise sets the index). Each
+  antenna is its own reference: for every day and UT hour, the median over the days within +-15 days on which ROTI
+  stayed below 0.3 at that hour; results are ratios to it (ROTI and the hourly VEq M4). FH1 classes by day and UT,
+  FH2 ratio to the quiet reference, FH3 hourly series and hours per class; tables in `outputs\\ROTI_H`
+  (`roti_h_hourly_<year>.csv` has the columns of the Kermarrec file first). Values hold for 30-s data and 5-min
+  intervals; thresholds from 1-Hz receivers are on another scale.
 
 ROT_k = (STEC_k - STEC_k-1) / (t_k - t_k-1) [TECU/min] between consecutive 30-s epochs of one arc; ROTI = the
 standard deviation of ROT in 5 min (Pi et al., 1997). The satellite and receiver biases are constant along an arc,

@@ -14,10 +14,12 @@ def main() -> None:
     from . import compat
     compat.apply()                                     # library-version adaptations (pandas 3, numpy 2.4, ...)
     from nicegui import ui
+    from .gui import connection
     from .gui.app import build
+    connection.apply()                                 # v0.22.16: calm text instead of "Connection lost."
     icon = Path(__file__).resolve().parent / "gui" / "vtecstudio.ico"
     kw = dict(title="VTEC Studio", reload=False, show_welcome_message=False,
-              favicon=str(icon) if icon.exists() else "🛰️")
+              favicon=str(icon) if icon.exists() else "🛰️", **connection.run_kwargs())
     if a.port:
         kw["port"] = a.port
     if not a.browser:
