@@ -43,7 +43,7 @@ DAILY_STEP = "P3_01_C2"
 # what 'recompute' means for each original cell (their own OPTIONS)
 FORCE_OPTS = {"P3_02_C1": {"reuse": False}, "P3_02_C2": {"force": True}, "P3_03_C1": {"force": True},
               "P3_03_C4": {"use_cache": False}, "P3_03_C5": {"overwrite": True, "use_cache": False},
-              "P3_03_C6": {"use_cache": False}}
+              "P3_03_C6": {"use_cache": False}, "P3_05_C1": {"force": True}, "P3_05_C2": {"force": True}}
 SHARED = ("P3_01/days", "P1_05")          # period folders that are links into the cache
 
 
@@ -151,8 +151,24 @@ def remove_tree(p: Path) -> None:
 
 
 # ===================================================================== folders
-def cache_root(out: Path, site: str, year: int) -> Path:
-    return Path(out) / CACHE_DIR / f"{site.upper()}_{year}"
+def cache_tag(recipe) -> str:
+    """v0.22.14: the part of the configuration that changes the daily processing itself (satellite systems,
+    elevation mask, shell height, mapping alpha). '' for the default configuration. A run with another configuration
+    keeps its daily processing in a cache of its own (<SITE>_<year>__<tag>), so it never overwrites the days that an
+    earlier results folder links to."""
+    from . import params
+    p, d = params.effective(recipe), params.DEFAULTS
+    parts = []
+    if p["systems"] != d["systems"]:
+        parts.append(p["systems"])
+    for k, lab in (("el_mask", "el"), ("shell_h_km", "h"), ("mslm_alpha", "a")):
+        if float(p[k]) != float(d[k]):
+            parts.append(f"{lab}{float(p[k]):g}")
+    return "_".join(parts)
+
+
+def cache_root(out: Path, site: str, year: int, tag: str = "") -> Path:
+    return Path(out) / CACHE_DIR / (f"{site.upper()}_{year}" + (f"__{safe_name(tag)}" if tag else ""))
 
 
 def period_root(out: Path, site: str, year: int, doys: list[int], name: str = "") -> Path:
@@ -303,16 +319,22 @@ def period_daily_hash(cache: Path, year: int, doys: list[int], fp: DailyFingerpr
 MODEL_STEPS = {"P3_03_C1"}               # the step whose output columns follow the model / geometry choice
 PART_NAMES = {"code": "program code", "options": "step options", "models": "models / geometries",
               "daily": "daily processing of the days", "upstream": "an earlier step",
-              "params": "processing parameters"}
+              "params": "processing parameters", "flag_rule": "the station's levelled-share flag threshold",
+              "m4_context": "neighbouring cached days used as M4 bias reference"}
 
 
 # options added in a later version, at their default value, do not change a step's fingerprint (a new version must not
-# recompute steps whose settings the user did not change): v0.22.4 reject_corrupt_arcs (P3_02_C2)
-LATE_OPTIONS = {"reject_corrupt_arcs": True}
+# recompute steps whose settings the user did not change): v0.22.4 reject_corrupt_arcs (P3_02_C2); v0.22.11 m4_iterate,
+# rx_step_detect, rx_step_dates (P3_02_C2; only the days whose result changes are redone, m4fix.prepare), clip_zero;
+# v0.22.15 m4_ref_widen (P3_02_C2; only days with satellites without a prior are redone, m4fix.prepare)
+LATE_OPTIONS = {"reject_corrupt_arcs": True, "m4_iterate": True, "rx_step_detect": True, "rx_step_dates": "",
+                "clip_zero": False, "m4_ref_widen": True, "m4_context": True, "ref_days_around": "0"}
 
 
-def step_fp(cat, recipe, sid: str, daily_hash: str, fps: dict, cell_src: str = "") -> tuple[str, dict]:
-    """(fingerprint, parts) of a period step; parts tell WHY two fingerprints differ."""
+def step_fp(cat, recipe, sid: str, daily_hash: str, fps: dict, cell_src: str = "", period=None) -> tuple[str, dict]:
+    """(fingerprint, parts) of a period step; parts tell WHY two fingerprints differ.
+    period: the period folder - v0.22.21: P3_01_C3 gets a part 'flag_rule' when its levelled-share threshold is
+    adapted to the station (absent otherwise, so other stations keep their fingerprints)."""
     st = cat.steps[sid]
     opts = {k: v for k, v in {**st.option_defaults(), **(recipe.step_options.get(sid) or {})}.items() if k != "force"
             and not (k in LATE_OPTIONS and v == LATE_OPTIONS[k])}
@@ -326,6 +348,25 @@ def step_fp(cat, recipe, sid: str, daily_hash: str, fps: dict, cell_src: str = "
     own = {k: v for k, v in _p.changed(recipe).items() if sid in _p.OWN_STEP.get(k, ())}
     if own:
         parts["params"] = h(own)
+    if sid == "P3_02_C2" and period is not None:      # v0.22.25 (B1): only when neighbouring cached days are used
+        try:
+            from .m4fix import context_days
+            if (recipe.step_options.get("P3_02_C2") or {}).get("m4_context", True):
+                cx = context_days(Path(period), cache_root(Path(period).parent, recipe.site, recipe.years[0],
+                                                           cache_tag(recipe)), recipe.years[0],
+                                  doys_of(recipe, recipe.years[0]))
+                if cx["days"]:
+                    parts["m4_context"] = h(cx["days"])
+        except Exception:                              # noqa: BLE001 - a fingerprint never stops a run
+            pass
+    if sid == "P3_01_C3" and period is not None:
+        try:
+            from .steps.p3_01_flags import levelled_rule
+            r = levelled_rule(Path(period) / "outputs" / "P3_01" / "batch_status.csv", set(doys_of(recipe, recipe.years[0])))
+            if r["adapted"]:
+                parts["flag_rule"] = h(r["threshold"])
+        except Exception:                              # noqa: BLE001 - a fingerprint never stops a run
+            pass
     return h(sid, parts), parts
 
 

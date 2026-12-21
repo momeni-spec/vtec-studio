@@ -327,8 +327,10 @@ class Need:
     note: str = ""
 
 
-def requirements(S: Scan, dates: list[date]) -> tuple[list[Need], str, str]:
-    """The data needed for VTEC on the chosen days. Returns (rows, verdict colour, verdict text)."""
+def requirements(S: Scan, dates: list[date], systems: str = "GR") -> tuple[list[Need], str, str]:
+    """The data needed for VTEC on the chosen days and satellite systems (v0.22.13: 'G', 'R' or 'GR').
+    Returns (rows, verdict colour, verdict text)."""
+    systems = "".join(c for c in "GR" if c in str(systems).upper()) or "GR"
     days = set(dates)
     months = {(d.year, d.month) for d in dates}
     nd, nm = len(days), len(months)
@@ -360,8 +362,10 @@ def requirements(S: Scan, dates: list[date]) -> tuple[list[Need], str, str]:
                      "dual-frequency code and carrier phase (and the receiver position from the header): the TEC "
                      "itself", NOT_YET["obs"] if len(o_all) > len(o_ok) else ""))
     mixed = S.groups.get("nav_mixed")
-    for cat, lab, lev in (("nav_gps", "GPS broadcast navigation", "mandatory"),
-                          ("nav_glo", "GLONASS broadcast navigation", "mandatory for GLONASS")):
+    for cat, lab, lev in (("nav_gps", "GPS broadcast navigation", "mandatory" if "G" in systems else
+                           "not needed (GPS not ticked)"),
+                          ("nav_glo", "GLONASS broadcast navigation", "mandatory for GLONASS" if "R" in systems else
+                           "not needed (GLONASS not ticked)")):
         ok, allf = cover(cat)
         if mixed:
             md = {h.day for h in mixed.hits if h.day} & days
@@ -386,14 +390,29 @@ def requirements(S: Scan, dates: list[date]) -> tuple[list[Need], str, str]:
                      "broadcast orbits are accurate to ~1 m, i.e. ~1e-5 deg at the pierce point; clocks cancel in the "
                      "geometry-free combination"))
     mixed_days = ({h.day for h in mixed.hits if h.day} & days) if mixed else set()
-    gps_days = o_ok & (cover("nav_gps")[0] | mixed_days)
-    glo_days = gps_days & (cover("nav_glo")[0] | mixed_days)
+    g_nav = o_ok & (cover("nav_gps")[0] | mixed_days)
+    r_nav = o_ok & (cover("nav_glo")[0] | mixed_days)
     if nd == 0:
         return rows, "grey", "Choose the days to see whether the data are complete."
+    gim_txt = "" if len(g_ok) == nd else f"; GIM comparison on {len(g_ok)} days"
+    if systems == "G":
+        if not g_nav:
+            why = "no readable observation file" if not o_ok else "no readable GPS navigation file"
+            return rows, "red", f"VTEC cannot be computed on the chosen days: {why} for them."
+        return rows, ("green" if len(g_nav) == nd else "amber"), \
+            f"VTEC can be computed on {len(g_nav)} of {nd} chosen days with GPS only (ticked){gim_txt}."
+    if systems == "R":
+        if not r_nav:
+            why = "no readable observation file" if not o_ok else "no readable GLONASS navigation file"
+            return rows, "red", f"VTEC cannot be computed on the chosen days: {why} for them."
+        return rows, ("green" if len(r_nav) == nd else "amber"), \
+            f"VTEC can be computed on {len(r_nav)} of {nd} chosen days with GLONASS only (ticked){gim_txt}."
+    gps_days = g_nav
+    glo_days = gps_days & r_nav
     if not gps_days:
         why = "no readable observation file" if not o_ok else "no readable GPS navigation file"
         return rows, "red", f"VTEC cannot be computed on the chosen days: {why} for them."
     txt = (f"VTEC can be computed on {len(gps_days)} of {nd} chosen days"
            + (f" with GPS + GLONASS ({len(glo_days)} days)" if glo_days else " with GPS only (no GLONASS navigation)")
-           + ("" if len(g_ok) == nd else f"; GIM comparison on {len(g_ok)} days") + ".")
+           + gim_txt + ".")
     return rows, ("green" if len(gps_days) == nd and len(glo_days) == nd else "amber"), txt

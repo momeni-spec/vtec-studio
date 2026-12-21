@@ -36,6 +36,6 @@ def test_satellite_analyses_doy077(tmp_path):
     a = pd.read_csv(o / "P3_01" / "cell4" / "arcs_per_sat_day_2024.csv")
     assert set(a.doy) == {77} and a.n_arcs.sum() > 50
     figs = sorted(p.name.split("_P3")[0] for p in (o / "FIGURES").glob("*.jpg"))
-    assert figs == ["FS1", "FS4"], figs                     # only the ticked ones kept
+    assert figs == ["FS4"], figs          # only the ticked ones kept; v0.22.24: FS1 (satellite x day) needs >= 7 days
     assert "cell adapted: loop over the chosen days" in log
 

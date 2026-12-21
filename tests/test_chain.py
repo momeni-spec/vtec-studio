@@ -48,7 +48,7 @@ def test_full_chain_doy077(tmp_path):
     rep = fin.parent.parent / "products_COTE_2024_report.html"                # the layer-3 report
     h = rep.read_text(encoding="utf-8")
     assert "Steps of the last run" in h and "P3_03_C5" in h and "daily_summary" in h and "FE1" in h
-    assert any(n.startswith("FE1_") for n in figs) and any(n.startswith("FE2_") for n in figs)
+    assert any(n.startswith("FE1_") for n in figs) and not any(n.startswith("FE2_") for n in figs)   # v0.22.24: FE2 needs >= 7 days
     assert all(n.endswith(".jpg") for n in figs), figs                 # JPG only (recipe default)
     assert not any(n.startswith("FE3_") for n in figs)                 # not ticked -> not kept
     script = (st.ctx.run_dir / "executed_cells" / "P3_03_C5.py").read_text()
@@ -84,6 +84,35 @@ def test_full_chain_doy077(tmp_path):
         time.sleep(0.2)
     assert all(v in ("ok", "not wired yet") for v in st.results.values()), st.results
     log = "\n".join(st.ctx._log)
-    assert "processing parameters: elevation mask 15.0" in log and "1 to recompute" in log
+    # v0.22.14: another configuration -> its own daily cache (the default cache of the earlier runs stays as it was)
+    assert "processing parameters: elevation mask 15.0" in log and "1 new, 0 to recompute" in log
+    assert "_cache/COTE_2024__el15" in log.replace("\\", "/")
+    days0 = fin.parent.parent.parent / "_cache" / "COTE_2024" / "outputs" / "P3_01" / "days"
+    assert (days0 / "veq_2024077.csv").exists() and (days0.parent.parent.parent.parent / "COTE_2024__el15").is_dir()
     assert "VTEC Studio processing parameters (changed from the accepted values): {'el_mask': 15.0}" in log
     assert "'el_min': 15.0" in log                                    # E4 cell follows the mask
+
+
+@pytest.mark.skipif(not (PACK / "cote0770.24d.gz").exists(), reason="real DOY 077 test pack not available")
+def test_chain_gps_only(tmp_path):
+    """v0.22.10 (COTE 2014, no GLONASS in the files): P3_01 Cell 3 stopped (KeyError 'GmR_veq_rms_mslm') and all 15
+    later steps were skipped. GPS only must run through the export and E4."""
+    for args in ([HERE / "make_doy077.py", PACK, tmp_path / "data", tmp_path / "nav"],
+                 [HERE / "make_gim.py", tmp_path / "data", 76, 77, 78]):
+        subprocess.run([sys.executable] + [str(a) for a in args], check=True, capture_output=True)
+    cat = registry.load()
+    r = Recipe(years=[2024], doy_ranges="77", data_root=str(tmp_path / "data"), output_root=str(tmp_path / "out"),
+               models=["M3", "M4", "E4"], geometries=["mslm"], figures=[], steps=["P3_03_C5"],
+               step_options={"P1_05": {"nav_folder": str(tmp_path / "nav")}, "P3_01_C2": {"systems": "G"}},
+               params={"systems": "G"})
+    plan = registry.resolve(cat, r.steps, r.models)
+    st = runner.start(r, cat, plan, runner.RunState())
+    for _ in range(900):
+        if st.done:
+            break
+        time.sleep(0.2)
+    assert all(v in ("ok", "not wired yet") for v in st.results.values()), st.results
+    fin = tmp_path / "out" / "COTE_2024_DOY077" / "outputs" / "FINAL"
+    assert (fin / "COTE_2024077_veq.csv").exists() and (fin / "HIGHRATE" / "COTE_2024077_veqE4.csv.gz").exists()
+    S = pd.read_csv(fin.parent / "P3_01" / "batch_status.csv")
+    assert int(S.n_epochs_fit_R.fillna(0).sum()) == 0                  # really GPS only

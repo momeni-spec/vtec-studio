@@ -66,6 +66,25 @@ def _lin(x, good, bad):
     return float(np.clip((bad - x) / (bad - good), 0.0, 1.0))
 
 
+def m4_rescued(o, doy: int) -> bool:
+    """v0.22.22: a day whose daily M3 is impossible but whose M4 (built without the corrupt arcs) is plausible:
+    daily mean of veq_M4_mslm in span inside VEQ_OK and its 1 % quantile above -10 TECU."""
+    for f in (Path(o) / "FINAL").glob(f"*_*{doy:03d}_veq.csv"):
+        if not re.search(rf"_\d{{4}}{doy:03d}_veq\.csv$", f.name):
+            continue
+        try:
+            V = pd.read_csv(f, usecols=lambda c: c in ("veq_M4_mslm", "in_span"))
+        except (OSError, ValueError):
+            return False
+        if "veq_M4_mslm" not in V:
+            return False
+        if "in_span" in V:
+            V = V[pd.to_numeric(V.in_span, errors="coerce") == 1]
+        v = pd.to_numeric(V.veq_M4_mslm, errors="coerce").dropna()
+        return bool(len(v) > 100 and VEQ_OK[0] <= v.mean() <= VEQ_OK[1] and v.quantile(0.01) > -10)
+    return False
+
+
 def plausible(row) -> bool:
     """One day of batch_status: is the VEq physically possible?"""
     v = row.get("veq_M3_mean_mslm", np.nan)
@@ -81,9 +100,76 @@ def plausible(row) -> bool:
     return True
 
 
+# v0.22.19 (user, SOD3 2024): for every part that stopped, one sentence "if you accept this result, you miss ...",
+# so the user can decide whether to run again. CORE = the steps the VTEC product files are made from.
+CORE = {"P1_01": "the file inventory", "P1_05": "the navigation tables",
+        "P3_01_C2": "the daily processing (M0, M3)", "P3_02_C2": "the bias model M4 (the main product)",
+        "P3_03_C1": "the final product files (FINAL)"}
+MISS = {
+    "P3_01_C3": "the quality flags of the year (flagged days are then not marked; M4 takes its reference from all days)",
+    "P3_01_C4": "the figures of arcs, slips and gaps per satellite (FS1-FS4)",
+    "P3_02_C1": "the comparison of M3 with the CODE GIM per day",
+    "P3_02_C3": "the validation figures against the GIM (F02, F03)",
+    "P3_03_C2": "the read-back check of the product and the seasonal / 10-day figures",
+    "P3_03_C4": "the satellite-mean STEC / VTEC figures (F19, F19b)",
+    "P3_03_C5": "E4, the storm-resolving 30-s VEq (FINAL/HIGHRATE) and its difference maps - 5 · Storm analysis needs it",
+    "P3_03_C6": "the diurnal double-maximum (DDM) analysis",
+    "P3_03_R": "ROTI / ROT (irregularities) - 5 · Storm analysis and ROTI-H need it",
+    "P3_03_H": "ROTI-H, the hourly ROTI after Kermarrec",
+    "P3_03_S": "the single CSV files of the period (FINAL/SINGLE)",
+    "P3_03_T": "the time-series figures of the product (FT1-FT4)",
+    "P3_04_C2": "the receiver DCB through the period from M3 / M4 compared with CODE and the neighbouring GIM stations "
+                "(table and figure F01) - a check of the receiver hardware, not used by any product",
+    "P3_05_C1": "the effective shell-height test", "P3_05_C2": "the shell-height figures",
+}
+STATION_MISS = {
+    "L2.5": "the station's own noise model (4 · VTEC products then sets its slip-detector thresholds from another "
+            "source and says so in its log) and the receiver DCB (L2.6), which P3_04_C2 of 4 · VTEC products needs",
+    "L2.6": "the receiver DCB, which P3_04_C2 of 4 · VTEC products needs",
+    "L2.8": "the reference-day figures only (nothing else uses them)",
+}
+
+
+def _dependents(s: str, results: dict, cat) -> list[str]:
+    if cat is None or not hasattr(cat, "steps"):
+        return []
+    out = []
+    for t in results:
+        seen, stack = set(), [t]
+        while stack:
+            u = stack.pop()
+            for d in getattr(cat.steps.get(u), "depends_on", []) or []:
+                if d not in seen:
+                    seen.add(d)
+                    stack.append(d)
+        if s in seen:
+            out.append(t)
+    return out
+
+
+def if_accepted(s: str, results: dict | None = None, cat=None) -> str:
+    """One sentence: what is missing if the user accepts a result in which step s stopped."""
+    if s in CORE:
+        return (f"If you accept: {CORE[s]} is missing, so the VTEC product is incomplete - fix the cause and run "
+                "again (finished days are reused).")
+    dep = [d for d in _dependents(s, results or {}, cat) if d != s]
+    return (f"If you accept: you miss {MISS.get(s, 'the tables and figures of this step')}"
+            + (f", and what {', '.join(dep)} would have made from it" if dep else "")
+            + "; the VTEC product files (FINAL) and the other steps are complete. Run 4 again to add it (only this "
+              "step is recomputed).")
+
+
+def if_accepted_station(e: str) -> str:
+    k = e[:4]
+    if k in STATION_MISS:
+        return f"If you accept: you miss {STATION_MISS[k]}."
+    return ""
+
+
 def _step_lists(results: dict, cat=None):
     title = (lambda s: cat.steps[s].title if cat is not None and s in getattr(cat, "steps", {}) else s)
-    errs = [f"{s} {title(s)}: {str(v)[7:].strip()[:220]}" for s, v in results.items() if str(v).startswith("error")]
+    errs = [f"{s} {title(s)}: {str(v)[7:].strip()[:220]} -> {if_accepted(s, results, cat)}"
+            for s, v in results.items() if str(v).startswith("error")]
     skip = [f"{s} {title(s)}: {str(v)[9:].strip()}" for s, v in results.items() if str(v).startswith("skipped")]
     na = [f"{s} {title(s)}: {str(v)}" for s, v in results.items() if str(v).startswith(("not available", "not wired"))]
     return errs, skip, na
@@ -142,11 +228,25 @@ def stale_year_tables(o: Path, prod: set) -> list[str]:
     return out
 
 
+def one_system_note(S) -> str:
+    """v0.22.10 (COTE 2014): no GLONASS epoch in the fit on any processed day -> say so (the GPS vs GLONASS checks and
+    every GLONASS figure / column are empty for this period - that is the data, not a failure)."""
+    try:
+        Q = S[S.status == "ok"]
+        if len(Q) and "n_epochs_fit_R" in Q and float(pd.to_numeric(Q.n_epochs_fit_R, errors="coerce").fillna(0).sum()) == 0:
+            return ("GPS only: no GLONASS observation was fitted on any processed day (the observation files have no "
+                    "usable GLONASS data, or GLONASS is switched off) - the GPS vs GLONASS checks and the GLONASS columns "
+                    "and figures are empty for this period")
+    except (AttributeError, KeyError, TypeError, ValueError):
+        pass
+    return ""
+
+
 def products(root, results: dict, cat=None, n_days: int | None = None, extra: list[str] | None = None) -> dict:
     """Checks of a run of 4 · VTEC products (root = the period folder)."""
     o = Path(root) / "outputs"
     errs, skip, na = _step_lists(results or {}, cat)
-    probs, parts = [], []
+    probs, parts, notes0 = [], [], []
     n_plan = max(1, len(results or {}))
     n_ok = sum(str(v).startswith("ok") for v in (results or {}).values())
     S = None
@@ -156,6 +256,13 @@ def products(root, results: dict, cat=None, n_days: int | None = None, extra: li
         pass
     days_ok = int((S.status == "ok").sum()) if S is not None and "status" in S else 0
     days_all = int(n_days or (len(S) if S is not None else 0))
+    from . import shortperiod as _sp                 # v0.22.24 (HYDE one-day test): short periods
+    short = 0 < days_all < _sp.SHORT_SCORE
+    if 0 < days_all < _sp.FULL:
+        notes0.append(f"SHORT PERIOD ({days_all} day{'s' if days_all != 1 else ''}): the daily product is complete; "
+                      + "; ".join(f"{n} needs >= {k} days" for n, k, _ in _sp.needs(days_all))
+                      + (" - the flags are not scored, the score covers the daily product" if short else "")
+                      + "; about +-15 days around the days of interest are recommended")
     days_data = int((S.message.astype(str).str.contains("no observation file") == False).sum()) \
         if S is not None and "message" in S else days_all                                   # noqa: E712
     f_days = days_ok / max(1, days_data) if days_all else 0.0
@@ -167,6 +274,12 @@ def products(root, results: dict, cat=None, n_days: int | None = None, extra: li
     if S is not None and days_ok:
         Q = S[S.status == "ok"]
         good = Q.apply(lambda r: plausible(r.to_dict()), axis=1)
+        resc = [int(d) for d in Q.doy[~good] if m4_rescued(o, int(d))]   # v0.22.22 (VARS DOY 116)
+        if resc:
+            good = good | Q.doy.astype(int).isin(resc)
+            notes0.append(f"the daily processing (M3) of {len(resc)} day(s) was physically impossible (DOY "
+                         + ", ".join(f"{d:03d}" for d in resc) + "); M4 was rebuilt without the corrupt arcs and is "
+                         "plausible on these days: use M4 (M3 / M0 of these days are not usable)")
         nb = int((~good).sum())
         frac = float(good.mean())
         parts.append(("physical", 35 * frac, 35, f"{int(good.sum())} of {len(Q)} days with a possible VEq "
@@ -211,8 +324,15 @@ def products(root, results: dict, cat=None, n_days: int | None = None, extra: li
         F = pd.read_csv(o / "P3_01" / "year_qc_flags.csv")
         nf = int(F.qc_flags.notna().sum() if "qc_flags" in F else 0)
         nd = max(1, len(F))
-        parts.append(("flags", 15 * (1 - nf / nd), 15, f"{nf} of {len(F)} days flagged"))
-        if nf > 0.5 * nd:
+        if short:                                    # v0.22.24: the flags compare the days with each other
+            parts.append(("flags", 0.0, 0, f"not applicable: {days_all} day(s), the flags need >= "
+                                           f"{_sp.SHORT_SCORE} days to compare; {nf} of {len(F)} flagged"))
+            if nf:
+                notes0.append(f"{nf} of {len(F)} days carry a quality flag (P3_01 Cell 3) - with fewer than "
+                              f"{_sp.SHORT_SCORE} days the flags are not scored")
+        else:
+            parts.append(("flags", 15 * (1 - nf / nd), 15, f"{nf} of {len(F)} days flagged"))
+        if nf > 0.5 * nd and not short:
             probs.append(f"{nf} of {len(F)} days carry a quality flag (P3_01 Cell 3).")
     except (OSError, ValueError):
         parts.append(("flags", 0.0, 15, "no flag table"))
@@ -223,16 +343,18 @@ def products(root, results: dict, cat=None, n_days: int | None = None, extra: li
             ex = "; ".join(f"DOY {int(r.doy):03d}: {str(r.message)[:90]}" for r in E.head(4).itertuples())
             probs.append(f"{len(E)} day(s) of the daily processing stopped with an error ({ex}"
                          f"{' ...' if len(E) > 4 else ''}).")
+    nodata = []                     # v0.22.8: data missing at the source - reported, never counted in the score
+    one_sys = one_system_note(S)
     if days_all and days_data < days_all:
         miss = []
         if S is not None and "message" in S:
             miss = sorted(int(d) for d in S.doy[S.message.astype(str).str.contains("no observation file")])
-        probs.append(f"{days_all - days_data} of {days_all} days have no observation file"
-                     + (f" (DOY {_runs(miss)})" if miss else "") + ": no VTEC on these days (nothing is filled in); "
-                     "figures over the period have a gap there.")
+        nodata.append(f"{days_all - days_data} of {days_all} days have no observation file"
+                      + (f" (DOY {_runs(miss)})" if miss else "") + ": no VTEC on these days (nothing is filled in); "
+                      "figures over the period have a gap there")
     # v0.22.3: days with a FINAL product. ONS1 2024: M4 stopped (out of memory), the export wrote 70 of 366 days and the
     # summary still said "366 of 366 days processed - problems: none" (score 84, MEDIUM - usable).
-    gap_lines, notes = [], []
+    gap_lines, notes = [], list(notes0)
     if "P3_03_C1" in (results or {}) or (o / "FINAL").exists():
         from . import gaps as _gaps
         want = set(int(d) for d in S.doy[S.status == "ok"]) if S is not None and "status" in S else set()
@@ -276,15 +398,49 @@ def products(root, results: dict, cat=None, n_days: int | None = None, extra: li
             H.to_csv(o / "FINAL" / "day_health.csv", index=False)
             bad4 = set(int(x) for x in _dh.bad_days(H, "M4").doy)
             for ln in _dh.lines(H):
-                (probs if "not usable" in ln else notes).append(ln)
-            nbad = max(len(bad4), len(_dh.bad_days(H, "M3")))
-            if nbad:
-                _c = 45 if nbad > 0.10 * len(H) else 84
+                # v0.22.8 (WTZZ 2024: M3 -9 TECU on DOY 352 held the score at 84 although M4, the product, was fine):
+                # only the main product (M4, E4) is a problem; a secondary model (M3, M0) on a few days is a note
+                main = ln.startswith(("M4 ", "E4 "))
+                (probs if ("not usable" in ln and main) else notes).append(ln)
+            if len(bad4):
+                _c = 45 if len(bad4) > 0.10 * len(H) else 84
                 if _c < (cap or 101):
-                    cap, capwhy = _c, (f"at most {_c} because a model is not usable on {nbad} of {len(H)} product days "
-                                       "(day_health.csv)")
+                    cap, capwhy = _c, (f"at most {_c} because a model is not usable on {len(bad4)} of {len(H)} "
+                                       "product days (M4, the main product; day_health.csv)")
+            n3 = len(_dh.bad_days(H, "M3"))
+            if n3 > 0.10 * len(H) and 74 < (cap or 101):
+                cap, capwhy = 74, f"at most 74 because M3 is not usable on {n3} of {len(H)} product days (day_health.csv)"
+            # v0.22.15 (KIR0 2024): days where M4 had no bias reference are M3 in disguise - said and counted
+            rp, rn = _dh.ref_lines(H)
+            if short and rp:                         # v0.22.24: M4 cannot have a reference with < 10 days
+                rn = [f"{x} - expected: the period has {days_all} day(s), M4 needs >= 10 unflagged days per "
+                      "satellite" for x in rp] + rn
+                rp = []
+            probs += rp
+            notes += rn
+            nr = len(_dh.no_reference_days(H)) if not short else 0
+            if nr:
+                _c = 74 if nr > 0.10 * len(H) else 94
+                if _c < (cap or 101):
+                    cap, capwhy = _c, (f"at most {_c} because M4 had no bias reference on {nr} of {len(H)} product "
+                                       "days (there M4 = M3; day_health.csv, column M4_ref)")
     except Exception as e:                           # noqa: BLE001 - the check must never stop the summary
         notes.append(f"day-health table not made: {type(e).__name__}: {e}")
+    try:                                             # v0.22.21: levelled-share flag adapted to the station (VARS)
+        import json as _json
+        _fr = _json.loads((o / "P3_01" / "flag_rule.json").read_text(encoding="utf-8"))
+        if _fr.get("adapted"):
+            notes.append(_fr["text"])
+    except (OSError, ValueError, KeyError):
+        pass
+    try:                                             # v0.22.11: negative VEq flagged, receiver steps, iterative M4
+        from . import m4fix as _m4f, negflag as _nf
+        notes += _m4f.summary_lines(o)
+        _ln = _nf.summary_line(o)
+        if _ln:
+            notes.append(_ln)
+    except Exception as e:                           # noqa: BLE001
+        notes.append(f"negative-VEq / M4 notes not made: {type(e).__name__}: {e}")
     e4 = e4_check(o, bad4)                           # v0.21.12: the storm-resolving E4 (P3_03 Cell 5) is checked too
     if e4:
         probs.append(e4)
@@ -297,7 +453,8 @@ def products(root, results: dict, cat=None, n_days: int | None = None, extra: li
     probs += [f"not run: {x}" for x in na]
     c = _finish("4 · VTEC products", parts, probs, errs, skip, cap)
     c["gaps"] = gap_lines
-    c["notes"] = notes
+    c["notes"] = ([one_sys] if one_sys else []) + notes
+    c["nodata"] = nodata
     if c.get("capped") and "capwhy" in locals():
         c["cap_reason"] = capwhy
     return c
@@ -371,13 +528,14 @@ def station(lines: list[str], mf: dict | None = None) -> dict:
     m = re.search(r"L2\.1 files: (\d+) days with observation files \(of (\d+) asked\)", txt)
     tr = [float(x) for x in re.findall(r"(?:GPS|GLONASS) (\d+\.\d) %, ", txt.split("L2.2 tracking")[-1][:200])] \
         if "L2.2 tracking" in txt else []
-    fd = int(m.group(1)) / max(1, int(m.group(2))) if m else 0.0
+    fd = 1.0 if m and int(m.group(1)) > 0 else 0.0   # v0.22.8: days without a file are not counted (missing at source)
     ft = (np.mean(tr) / 100.0) if tr else fd
     parts.append(("data", 20 * (0.5 * fd + 0.5 * min(1.0, ft / 0.95)), 20,
                   (f"{m.group(1)} of {m.group(2)} days" if m else "days unknown")
                   + (f"; tracked {', '.join(f'{x:.1f} %' for x in tr)}" if tr else "")))
+    nodata = []
     if m and int(m.group(1)) < int(m.group(2)):
-        probs.append(f"{int(m.group(2)) - int(m.group(1))} of {m.group(2)} days have no observation file.")
+        nodata.append(f"{int(m.group(2)) - int(m.group(1))} of {m.group(2)} days have no observation file")
     d = re.search(r"receiver DCB GPS: ours ([-+0-9.]+) ns.*?ours - GIM ([-+0-9.]+)", txt)
     if d:
         x = abs(float(d.group(2)))
@@ -398,7 +556,10 @@ def station(lines: list[str], mf: dict | None = None) -> dict:
     else:
         parts.append(("reference day", 0.0, 25, "reference day (L2.8) failed" if any(e.startswith("L2.8") for e in errs)
                       else "reference day (L2.8) not run"))
-    return _finish("3 · Station check", parts, probs, errs, skip, None)
+    errs = [e + (f" -> {if_accepted_station(e)}" if if_accepted_station(e) else "") for e in errs]
+    c = _finish("3 · Station check", parts, probs, errs, skip, None)
+    c["nodata"] = nodata
+    return c
 
 
 def global_(mf: dict) -> dict:
@@ -428,6 +589,9 @@ def storm(lines: list[str], period_score: int | None = None, n_quiet: int | None
     parts.append(("product", 30 * (period_score or 0) / 100, 30,
                   f"score of the period's VTEC products {period_score}" if period_score is not None else
                   "score of the period's VTEC products unknown"))
+    m = re.search(r"no quiet day available[^\n]*", txt)     # v0.22.21: say why (VARS 2024: every day flagged)
+    if m:
+        probs.append(m.group(0)[:400])
     if period_score is not None and period_score < 40:
         probs.insert(0, f"the VTEC products of this period scored {period_score}/100 (NOT USABLE) - the storm "
                         "analysis is built on them")
@@ -436,7 +600,8 @@ def storm(lines: list[str], period_score: int | None = None, n_quiet: int | None
 
 
 def _finish(what, parts, probs, errs, skip, cap) -> dict:
-    score = int(round(sum(p[1] for p in parts)))
+    tot = sum(p[2] for p in parts)                   # v0.22.24: a part 'not applicable' (max 0) is left out and the
+    score = int(round(sum(p[1] for p in parts) * (100.0 / tot if 0 < tot < 100 else 1.0)))   # rest scaled to 100
     capped = cap is not None and score > cap
     if capped:
         score = cap
@@ -447,10 +612,24 @@ def _finish(what, parts, probs, errs, skip, cap) -> dict:
             "skipped": skip, "capped": capped}
 
 
+def codes_line(c: dict) -> str:
+    """v0.22.19: 'CODES: PRO-13 · NOTE-02 · CAP-08 (look them up in docs/PROBLEM_CODES.md)' or ''."""
+    cc = c.get("codes") or []
+    return (f"CODES: {' · '.join(cc)} (look them up in docs/PROBLEM_CODES.md)" if cc else "")
+
+
 def box_text(c: dict, title: str = "") -> str:
+    from . import problemcodes
+    c = problemcodes.label(c)
     w = 100
     L = ["=" * w, f"  SUMMARY  {c['what']}{(' - ' + title) if title else ''}",
-         f"  CONFIDENCE SCORE: {c['score']} / 100  ->  {c['grade']}", "-" * w]
+         f"  CONFIDENCE SCORE: {c['score']} / 100  ->  {c['grade']}"]
+    if codes_line(c):
+        L.append("  " + codes_line(c))
+    L.append("-" * w)
+    if c.get("nodata"):
+        L.append("  0. DATA NOT AVAILABLE (missing at the source; not counted in the score): " + str(len(c["nodata"])))
+        L += [f"    o {x}" for x in c["nodata"]]
     for head, key, mark in (("1. PROBLEMS (results that look wrong)", "problems", "!"),
                             ("2. ERRORS (parts that stopped)", "errors", "x"),
                             ("3. SKIPPED (not run because a part before failed)", "skipped", "-")):
@@ -468,15 +647,22 @@ def box_text(c: dict, title: str = "") -> str:
     L.append("  HOW THE SCORE IS MADE: " + "; ".join(f"{n} {v:.0f}/{m} ({why})" for n, v, m, why in c["parts"])
              + (f"; {c['cap_reason']}" if c.get("cap_reason") else
                 f"; capped at {c['score']}" if c.get("capped") else "")
-             + ("; at most 84 when a part stopped with an error" if c["errors"] else ""))
+             + ("; at most 84 when a part stopped with an error" if c["errors"] else "")
+             + (f" [{problemcodes.cap_code(c)}]" if problemcodes.cap_code(c) else ""))
     L.append("=" * w)
     return "\n".join(L)
 
 
 def box_html(c: dict, title: str = "") -> str:
+    from . import problemcodes
+    c = problemcodes.label(c)
     col = "#1f8a70" if c["score"] >= 85 else "#c77700" if c["score"] >= 40 else "#c0392b"
     e = html.escape
     rows = []
+    if c.get("nodata"):
+        rows.append("<div style='margin-top:6px'><b>0. Data not available (missing at the source; not counted in the "
+                    f"score): {len(c['nodata'])}</b><ul style='margin:2px 0 0 18px'>"
+                    + "".join(f"<li>{e(x)}</li>" for x in c["nodata"]) + "</ul></div>")
     for head, key in (("1. Problems (results that look wrong)", "problems"), ("2. Errors (parts that stopped)", "errors"),
                       ("3. Skipped (not run because a part before failed)", "skipped")):
         items = c[key]
@@ -495,9 +681,16 @@ def box_html(c: dict, title: str = "") -> str:
         how += "; " + e(c["cap_reason"])
     elif c.get("capped"):
         how += f"; capped at {c['score']}"
+    if c["errors"]:
+        how += "; at most 84 when a part stopped with an error"
+    if problemcodes.cap_code(c):
+        how += f" [{problemcodes.cap_code(c)}]"
+    codes = (f"<div style='margin-top:4px;font-size:14px'><b>Codes:</b> {e(' · '.join(c['codes']))} "
+             "<span style='color:#666;font-size:12px'>(look them up in docs/PROBLEM_CODES.md)</span></div>"
+             if c.get("codes") else "")
     return (f"<div style='border:3px solid {col};border-radius:8px;padding:10px 14px;margin:10px 0;"
             f"background:#fff'><div style='font-size:17px'><b>Summary - {e(c['what'])}"
             f"{(' · ' + e(title)) if title else ''}</b></div>"
             f"<div style='font-size:20px;color:{col};margin-top:4px'><b>Confidence score: {c['score']} / 100 - "
-            f"{e(c['grade'])}</b></div>{''.join(rows)}"
+            f"{e(c['grade'])}</b></div>{codes}{''.join(rows)}"
             f"<div style='margin-top:6px;font-size:12px;color:#555'>How the score is made: {how}</div></div>")

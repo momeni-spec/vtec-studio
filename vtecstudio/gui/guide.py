@@ -66,6 +66,9 @@ GOALS = [
      ["P3_03_T"], []),
     ("roti", "ROT and ROTI (irregularities)", "rate of TEC every 30 s and its index: day x UT and day x local-time maps, keogram, occurrence by magnetic local time, ROT files",
      ["P3_03_R"], []),
+    ("rotih", "ROTI-H: hourly ROTI after Kermarrec", "an extra ROTI method: GPS, elevation >= 30 deg, hourly median, "
+     "classes 0.1-1.5 TECU/min, ratio to the station's quiet reference of each hour (running +-15 days)",
+     ["P3_03_H"], []),
     ("ddm", "Diurnal double maxima", "days with two VTEC maxima, their timing per month and season", ["P3_03_C6"], []),
     ("arcs", "Arcs, slips and gaps per satellite", "heat maps of cycle slips, kept arcs and data gaps", ["P3_01_C4"], []),
     ("receiver", "Receiver bias through the period", "the station's receiver DCB from four routes and the "

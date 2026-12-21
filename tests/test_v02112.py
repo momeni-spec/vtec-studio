@@ -120,7 +120,7 @@ def test_cell_caches_rebuilt_when_program_options_change(tmp_path):
     # expensive steps: no record = no forced recompute (only a real change forces it)
     ctx = _ctx(tmp_path, "P3_02_C2")
     assert cells.opts_changed(ctx, root, {"gim_exclude": []}) == ""
-    ctx = _ctx(tmp_path, "P3_05_C2")                                  # not a step with own caches
+    ctx = _ctx(tmp_path, "P3_04_C2")      # not a step with own caches (P3_05_C2 has per-day caches since v0.22.7)
     assert cells.opts_changed(ctx, root, {"x": 1}) == ""
 
 

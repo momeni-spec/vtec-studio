@@ -27,7 +27,7 @@ import numpy as np
 import pandas as pd
 
 GPS0 = datetime(1980, 1, 6)
-LEAP = 18                                   # GPST - UTC in 2024 (s)
+from .timescale import LEAP_NOW as LEAP, leap_gps, to_utc_seconds  # noqa: F401 (v0.22.8: per date)
 
 
 @dataclass
@@ -45,7 +45,7 @@ class StormOptions:
 
 
 def utc(t_gps) -> pd.Series:
-    return pd.Series(pd.to_datetime(GPS0) + pd.to_timedelta(np.asarray(t_gps, float) - LEAP, unit="s"),
+    return pd.Series(pd.to_datetime(GPS0) + pd.to_timedelta(to_utc_seconds(t_gps), unit="s"),
                      index=getattr(t_gps, "index", None))
 
 
@@ -61,6 +61,72 @@ def day_date(year: int, doy: int) -> date:
 def product_days(folder: Path, site: str, year: int) -> list[int]:
     fin = Path(folder) / "outputs" / "FINAL"
     return sorted(int(p.name[len(site) + 5:len(site) + 8]) for p in fin.glob(f"{site}_{year}???_veq.csv"))
+
+
+def kp_window(t0, t1, online: bool = True) -> pd.DataFrame | None:
+    """v0.22.20: the 3-h Kp values (GFZ, cached) from the interval containing t0 to t1 (UTC):
+    columns time_utc (start of the 3-h interval), kp, kp_text, g, status. None when Kp is not available."""
+    from . import kpindex
+    a, b = pd.Timestamp(t0), pd.Timestamp(t1)
+    rows = []
+    for y in range(a.year, b.year + 1):
+        try:
+            rows += kpindex.fetch_year(y, online)
+        except Exception:
+            continue
+    rows = [(pd.Timestamp(t), float(v), st) for t, v, st in rows if v is not None and v == v
+            and a - pd.Timedelta(hours=3) < pd.Timestamp(t) <= b]
+    if not rows:
+        return None
+    return pd.DataFrame({"time_utc": [t.strftime("%Y-%m-%d %H:%M") for t, _, _ in rows], "kp": [v for _, v, _ in rows],
+                         "kp_text": [kpindex.kp_text(v) for _, v, _ in rows],
+                         "g": [kpindex.g_level(v) for _, v, _ in rows], "status": [st for _, _, st in rows]})
+
+
+VRK_COLORS = {"vtec": "#0d47a1", "roti": "#d84315", "kp": "#6a1b9a"}
+
+
+def vtec_roti_kp_figure(S: pd.DataFrame, K: pd.DataFrame | None, font: int = 16) -> dict:
+    """v0.22.20 (user, 17 Dec 2026): interactive panel - VTEC (M4) and ROTI p90 on two LEFT y axes, each in its own
+    colour, Kp of the same time span as bars on the RIGHT y axis; axis titles, tick numbers and legend in the colour
+    of their curve; large fonts. Plotly figure dict (data + layout). The first interactive panel is kept unchanged."""
+    c = VRK_COLORS
+    col = lambda k, txt: f"<span style='color:{c[k]}'><b>{txt}</b></span>"      # legend text in the curve's colour
+    data = []
+    if K is not None and len(K):
+        data.append({"type": "bar", "x": [pd.Timestamp(t).strftime("%Y-%m-%d %H:%M") for t in K.time_utc],
+                     "y": K.kp.tolist(), "name": col("kp", "Kp (3 h, GFZ)"), "marker": {"color": c["kp"], "opacity": 0.35},
+                     "offset": 0, "width": 3 * 3600 * 1000, "yaxis": "y",
+                     "hovertemplate": "Kp %{y:.2f}<br>%{x} + 3 h<extra></extra>"})
+    vt = "veq_M4" if "veq_M4" in S and S.veq_M4.notna().any() else "e4"
+    if vt in S:
+        data.append({"type": "scatter", "mode": "lines", "x": S.time_utc.tolist(), "y": S[vt].tolist(),
+                     "name": col("vtec", "VTEC M4 (TECU)" if vt == "veq_M4" else "VTEC E4 (TECU)"), "yaxis": "y2",
+                     "line": {"color": c["vtec"], "width": 2.6}})
+    if "roti_p90" in S and S.roti_p90.notna().any():
+        data.append({"type": "scatter", "mode": "lines", "x": S.time_utc.tolist(), "y": S.roti_p90.tolist(),
+                     "name": col("roti", "ROTI p90 (TECU/min)"), "yaxis": "y3", "line": {"color": c["roti"], "width": 2.0}})
+    t = {"size": font}
+    ax = lambda col, title, **k: {"title": {"text": title, "font": {"size": font + 2, "color": col}},
+                                  "tickfont": {"size": font, "color": col}, "linecolor": col, "linewidth": 2,
+                                  "showline": True, "zeroline": False, **k}
+    layout = {
+        "height": 520, "margin": {"l": 70, "r": 80, "t": 20, "b": 60}, "bargap": 0, "hovermode": "x unified",
+        "font": t, "legend": {"orientation": "h", "y": 1.08, "x": 0, "font": {"size": font}},
+        "xaxis": {"title": {"text": "UTC", "font": {"size": font + 2}}, "tickfont": t, "domain": [0.08, 0.94],
+                  "showgrid": True, "gridcolor": "#e5e7eb"},
+        "yaxis": ax(c["kp"], "Kp", side="right", range=[0, 9], dtick=1, showgrid=False),
+        "yaxis2": ax(c["vtec"], "VTEC (TECU)", side="left", overlaying="y", anchor="x", showgrid=True,
+                     gridcolor="#e5e7eb", tickmode="auto", nticks=8, rangemode="tozero"),
+        "yaxis3": ax(c["roti"], "ROTI (TECU/min)", side="left", overlaying="y", anchor="free", position=0.0,
+                     showgrid=False, tickmode="auto", nticks=8, rangemode="tozero"),
+        "shapes": [{"type": "line", "xref": "paper", "x0": 0.08, "x1": 0.94, "yref": "y", "y0": 4.667, "y1": 4.667,
+                    "line": {"dash": "dash", "color": c["kp"], "width": 1.5}}] if K is not None and len(K) else [],
+        "annotations": [{"xref": "paper", "x": 0.94, "yref": "y", "y": 4.667, "text": "G1 (Kp 5-)",
+                         "showarrow": False, "xanchor": "right", "yanchor": "bottom",
+                         "font": {"size": font - 2, "color": c["kp"]}}] if K is not None and len(K) else [],
+    }
+    return {"data": data, "layout": layout, "config": {"displaylogo": False}}
 
 
 def daily_kp_sum(year: int) -> dict:
@@ -383,7 +449,7 @@ def analyse(folder: Path, site: str, opt: StormOptions, out_dir: Path | None = N
         for d in quiet:
             f4 = folder / "outputs" / "FINAL" / "HIGHRATE" / f"{site}_{y}{d:03d}_veqE4.csv.gz"
             e = pd.read_csv(f4, usecols=["t_gps", "veq_E4"])
-            QE.append(e.assign(ut=((e.t_gps - LEAP) % 86400) // 900))
+            QE.append(e.assign(ut=(to_utc_seconds(e.t_gps) % 86400) // 900))
         QE = pd.concat(QE)
         ref = QE.groupby("ut").veq_E4.agg(q_med="median", q25=lambda s: s.quantile(.25), q75=lambda s: s.quantile(.75))
         say(f"quiet reference: {len(quiet)} days {quiet} (" + ("given" if opt.quiet_mode == "manual" else
@@ -392,12 +458,20 @@ def analyse(folder: Path, site: str, opt: StormOptions, out_dir: Path | None = N
                                                                 f"incomplete days left out: {cov['incomplete_excluded']}")
             + ")")
     else:
-        say("no quiet day available: dVTEC is not computed (process more days around the storm)")
+        cv = coverage(folder, site, opt)                # v0.22.21: say WHY (VARS: every day was flagged)
+        nfl, ninc = len(cv["flagged_excluded"]), len(cv["incomplete_excluded"])
+        why = (f"all {nfl} candidate days within +-{opt.search_days} days are flagged by P3_01 (Cell 3) - see the "
+               "flag reasons in the products run (P3_01_C3); a flag rule the station cannot meet flags every day"
+               if nfl and not cv["quiet_candidates"] and nfl >= ninc else
+               f"{ninc} candidate days have hours without data, {nfl} are flagged" if (nfl or ninc) else
+               "no processed day with E4 within the search range - process more days around the storm")
+        say(f"no quiet day available: dVTEC is not computed ({why}); you can give quiet days yourself "
+            "(Quiet days: my list)")
 
     # ---- 30-s and 5-min series
     E = E.dropna(subset=["veq_E4"]).copy()
     E["time"] = utc(E.t_gps)
-    E["ut"] = ((E.t_gps - LEAP) % 86400) // 900
+    E["ut"] = (to_utc_seconds(E.t_gps) % 86400) // 900
     if ref is not None:
         E = E.join(ref, on="ut")
         E["dvtec"] = E.veq_E4 - E.q_med
@@ -418,6 +492,15 @@ def analyse(folder: Path, site: str, opt: StormOptions, out_dir: Path | None = N
     S.insert(0, "time_utc", utc(S.t_gps).dt.strftime("%Y-%m-%d %H:%M"))
     S.to_csv(out / "storm_5min.csv", index=False, float_format="%.3f")
     E.drop(columns=["ut", "t5"], errors="ignore").to_csv(out / "storm_30s.csv.gz", index=False, float_format="%.3f")
+    try:                                               # v0.22.20: Kp of the window for the VTEC / ROTI / Kp panel
+        K = kp_window(S.time_utc.iloc[0], S.time_utc.iloc[-1]) if len(S) else None
+        if K is not None and len(K):
+            K.to_csv(out / "kp_3h.csv", index=False, float_format="%.3f")
+            say(f"Kp of the window: {len(K)} 3-h values (max {K.kp.max():.2f}) -> kp_3h.csv")
+        else:
+            say("Kp of the window not available (offline and not stored) - the VTEC / ROTI / Kp panel shows no Kp")
+    except Exception as e:                             # noqa: BLE001 - never stops the analysis
+        say(f"Kp of the window not stored: {type(e).__name__}: {e}")
 
     # ---- key numbers
     summ = {"storm_date": opt.storm_date.isoformat(), "window_doys": win, "quiet_doys": quiet,

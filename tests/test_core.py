@@ -140,7 +140,7 @@ def test_daily_chain_reproduces_doy077(tmp_path):
     assert S.frozen == "5b0dd7e5918e6212"
     assert 3.2 < S.veq_M0_min_pyt < 3.4 and 40.9 < S.veq_M0_max_pyt < 41.1
     for k in ("tec_2024077.csv.gz", "veq_2024077.csv", "bias_2024077.csv", "arcs_2024077.csv"):
-        assert (tmp_path / "out" / "_cache" / "COTE_2024" / "outputs" / "P3_01" / "days" / k).exists()
+        assert (tmp_path / "out" / "_cache" / "COTE_2024__G" / "outputs" / "P3_01" / "days" / k).exists()  # v0.22.14
         assert (per / "outputs" / "P3_01" / "days" / k).exists()                       # through the link
     # same settings again: the day is reused by fingerprint; other systems: it would be recomputed
     from vtecstudio import planner
@@ -152,13 +152,17 @@ def test_daily_chain_reproduces_doy077(tmp_path):
             break
         time.sleep(0.1)
     assert st2.ctx.shared and any("1 days reused (fingerprint matches)" in l for l in st2.ctx._log)
+    # v0.22.14: other systems / parameters -> a cache of their own: the day is new there, the G cache is kept
     r.step_options["P3_01_C2"]["systems"] = "GR"
     rows = {x.sid: x for x in planner.make(r, cat, plan).rows}
-    assert rows["P3_01_C2"].action == "compute" and "1 recomputed" in rows["P3_01_C2"].detail
+    assert rows["P3_01_C2"].action == "compute" and "1 new" in rows["P3_01_C2"].detail
     r.step_options["P3_01_C2"]["systems"] = "G"
     r.params = {"el_mask": 15.0}                       # a processing parameter changes the day's fingerprint too
-    rows = {x.sid: x for x in planner.make(r, cat, plan).rows}
-    assert rows["P3_01_C2"].action == "compute" and "1 recomputed" in rows["P3_01_C2"].detail
+    P_ = planner.make(r, cat, plan)
+    rows = {x.sid: x for x in P_.rows}
+    assert rows["P3_01_C2"].action == "compute" and "1 new" in rows["P3_01_C2"].detail
+    assert P_.cache.name == "COTE_2024__G_el15"
+    assert (tmp_path / "out" / "_cache" / "COTE_2024__G" / "outputs" / "P3_01" / "days" / "veq_2024077.csv").exists()
 
 
 def test_params():

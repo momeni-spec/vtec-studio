@@ -53,7 +53,7 @@ def test_good_results_score_high(tmp_path):
 def test_station_score_from_its_log():
     c = runcheck.station(TRO1_STATION_LOG)
     assert c["score"] >= 85 and not c["errors"]
-    assert any("7 of 366 days" in p for p in c["problems"])
+    assert any("7 of 366 days" in p for p in c["nodata"])      # v0.22.8: missing at the source, not a problem
 
 
 def test_plausible():

@@ -141,7 +141,7 @@ def roti_period(ctx):
             for T, tcol in ((R, "t5"), (S, "t_gps")):
                 if len(T):
                     mlat, mlon = dipole(T.lat, T.lon)
-                    ut = ((T[tcol] - storm.LEAP) % 86400) / 3600.0
+                    ut = (storm.to_utc_seconds(T[tcol]) % 86400) / 3600.0
                     T["ut"] = ut
                     T["slt"] = (ut + T.lon / 15.0) % 24          # solar local time at the pierce point
                     T["mlat"] = mlat
@@ -265,19 +265,19 @@ def _figures(ctx, R, D, y, site, thr, el_min, fig_dir: Path, out: Path | None = 
 
     if rng:                                  # display range (panel 4): figures only; the tables keep the whole period
         a, b = figio.range_tgps(rng)
-        R = R[(R.t5 >= a - storm.LEAP) & (R.t5 < b - storm.LEAP)]
+        R = R[(R.t5 >= a - storm.leap_gps(a)) & (R.t5 < b - storm.leap_gps(b))]
         da, db = figio.range_doys(rng)
         D = D[(D.doy >= da) & (D.doy <= db)]
         ctx.log(f"figures limited to the display range {figio.range_label(rng)} ({len(D)} days)")
         if not len(R):
             ctx.log("no ROTI inside the display range - no figure")
             return saved
-    R = R.assign(ut=((R.t5 - storm.LEAP) % 86400) / 3600.0)
+    R = R.assign(ut=(storm.to_utc_seconds(R.t5) % 86400) / 3600.0)
     if "slt" not in R:
         R = R.assign(slt=(R.ut + R.lon / 15.0) % 24)
     if ctx.wants_figure("FR1"):
         M = R.groupby(["doy", "t5"]).roti.quantile(0.9).reset_index()
-        M["ut"] = ((M.t5 - storm.LEAP) % 86400) / 3600.0
+        M["ut"] = (storm.to_utc_seconds(M.t5) % 86400) / 3600.0
         P = M.pivot_table(index="ut", columns="doy", values="roti")
         fig, ax = plt.subplots(figsize=(day_width(len(P.columns)), 4.2))
         im = ax.pcolormesh(P.columns, P.index, P.values, shading="nearest", cmap="magma_r", vmin=0,
@@ -342,7 +342,7 @@ def _figures(ctx, R, D, y, site, thr, el_min, fig_dir: Path, out: Path | None = 
             if f.exists():
                 S = pd.read_csv(f, usecols=["t_gps", "rot", "step"])
                 S = S[~S.step.astype(bool)]
-                rows.append(S.assign(doy=d, ub=((S.t_gps - storm.LEAP) % 86400) // 300 * 300 / 3600.0)
+                rows.append(S.assign(doy=d, ub=(storm.to_utc_seconds(S.t_gps) % 86400) // 300 * 300 / 3600.0)
                             .groupby(["doy", "ub"]).rot.apply(lambda v: v.abs().quantile(0.9)).reset_index())
         if rows:
             M = pd.concat(rows)
@@ -436,7 +436,7 @@ def fr8(ctx, R, D, y, site, thr, wlab, save, plt, ng, out):
     lon = float(ng.get("lon", 0.0))
 
     def hours(tg):
-        h = ((np.asarray(tg, float) - storm.LEAP) % 86400) / 3600.0
+        h = (storm.to_utc_seconds(tg) % 86400) / 3600.0
         return (h + lon / 15.0) % 24 if lt else h
     col = _sat_colours(list(Q.sv) + (list(S.sv) if S is not None else []), plt)
     fig, (a1, a2) = plt.subplots(2, 1, figsize=(11, 6.6), sharex=True)

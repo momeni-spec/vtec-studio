@@ -61,6 +61,8 @@ def run(ctx):
     fix_readme(ctx)
     from .cells import mask_veq_gaps
     mask_veq_gaps(ctx)
+    from .. import negflag                   # v0.22.11: neg_flag per epoch (values never clipped)
+    negflag.apply(ctx)
     return res
 
 

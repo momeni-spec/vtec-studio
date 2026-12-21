@@ -155,6 +155,7 @@ def run_daily(ctx):
         if i % 10 == 9 or i == len(dates) - 1:
             for yy, stv in stores.items():
                 ws.save_daily_store(ctx.cache_root(yy), stv)
+    n.update(ref_processed(ctx, batch, Cs, fps, stores))   # v0.22.26 (B2): reference days for M4 only
     for y, C in Cs.items():                       # the period's own status file: the chosen days only
         S = pd.read_csv(C.status_file)
         dest = ctx.year_root(y) / "outputs" / "P3_01"
@@ -171,3 +172,45 @@ def run_daily(ctx):
         (dest / "frozen_phase3.json").write_bytes(frozen_file(ctx).read_bytes())      # read by the later cells
     ctx.progress(1.0, "done")
     return n
+
+
+def ref_processed(ctx, batch, Cs, fps, stores) -> dict:
+    """v0.22.26 (B2): for a short period with the option 'reference days', the days around it are processed into the
+    shared daily cache (the same daily processing, settings and cache as the chosen days). They are NOT in the period's
+    status file: no product, no figure, no flag of the period - P3_02_C2 finds them as neighbouring cached days (B1)
+    and uses their M3 biases for the M4 reference only. Days without an observation file are skipped and counted."""
+    from .. import shortperiod
+    R = shortperiod.ref_days(ctx.recipe)
+    if not R:
+        return {}
+    finder = legacy.find_obs_for(ctx.recipe, ctx.profile)
+    res = {"ref_processed": 0, "ref_reused": 0, "ref_no_file": 0, "ref_not_ok": 0}
+    tot = sum(len(v) for v in R.values())
+    ctx.log(f"reference days (option of P3_01_C2, +-{shortperiod.ref_half(ctx.recipe)} days): {tot} day(s) around the "
+            "period are processed for the M4 bias reference only (no product of these days)")
+    k = 0
+    for y, doys in R.items():
+        if y not in Cs:
+            continue
+        C = Cs[y]
+        plan = ws.daily_plan(ctx.cache_root(y), y, doys, fps[y], False)
+        for doy in doys:
+            if ctx.cancel.is_set():
+                break
+            k += 1
+            ctx.progress(min(0.99, k / max(1, tot)), f"reference day DOY {doy:03d} ({k}/{tot})")
+            if finder(ctx.recipe.data_root, y, doy) is None:
+                res["ref_no_file"] += 1
+                continue
+            S, _ = batch.run_days([doy], C, force=doy in plan["changed"], say=lambda m: None)
+            r = S.iloc[0]
+            if r.status == "ok":
+                res["ref_reused" if bool(r.get("skipped", False)) else "ref_processed"] += 1
+                stores[y]["days"][str(doy)] = fps[y](y, doy)
+            else:
+                res["ref_not_ok"] += 1
+                stores[y]["days"].pop(str(doy), None)
+        ws.save_daily_store(ctx.cache_root(y), stores[y])
+    ctx.log(f"reference days: {res['ref_processed']} processed, {res['ref_reused']} already in the cache, "
+            f"{res['ref_no_file']} without an observation file, {res['ref_not_ok']} not usable")
+    return res

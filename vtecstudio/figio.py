@@ -16,7 +16,7 @@ FORMATS = ["jpg", "png", "pdf", "svg"]
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".pdf", ".svg")
 PREVIEW_EXT = (".jpg", ".jpeg", ".png")                 # what the browser can show
 GPS0 = datetime(1980, 1, 6)
-LEAP = 18                                               # GPST - UTC (s), 2017-2026
+from .timescale import LEAP_NOW as LEAP, leap_at  # noqa: F401  (v0.22.8: GPS - UTC of the date)
 
 
 def formats(recipe) -> list[str]:
@@ -90,7 +90,7 @@ def range_tgps(rng) -> tuple[float, float] | None:
     """The display range as GPS seconds (the time scale of the product files)."""
     if rng is None:
         return None
-    return tuple((t - GPS0).total_seconds() + LEAP for t in rng)
+    return tuple((t - GPS0).total_seconds() + leap_at(t) for t in rng)
 
 
 def range_doys(rng) -> tuple[int, int] | None:

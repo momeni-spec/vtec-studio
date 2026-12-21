@@ -136,8 +136,13 @@ body { background: #f3f5f9; }
 .vs-choice:hover { border-color: #1e5a8a; box-shadow: 0 4px 14px rgba(30,90,138,.15); }
 .vs-choice.clean { border-color: #f3cfcf; background: #fff8f8; }
 .vs-choice.clean:hover { border-color: #c62828; }
-.vs-figgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
-.vs-fig { background: white; border: 1px solid #e3e6eb; border-radius: 10px; padding: 8px; }
+.vs-figgrid { display: flex; flex-direction: column; gap: 22px; width: 100%; }
+.vs-syscard { border: 2px solid #d1d5db; border-radius: 10px; padding: 8px 12px; min-width: 190px; flex: 1 1 190px;
+              background: white; display: flex; flex-direction: column; gap: 2px; }
+.vs-fig { background: white; border: 1px solid #e3e6eb; border-radius: 10px; padding: 14px; width: 100%; }
+.vs-fig .vs-figimg { width: 100%; max-width: 1400px; margin: 0 auto; display: block; }
+.vs-fignum { font-weight: 600; color: #1e5a8a; }
+.vs-figcap { font-size: .95rem; color: #374151; }
 .vs-tabrow { border-bottom: 1px solid #eef0f3; padding: 6px 4px; }
 .vs-model.lk { cursor: default; background: #f6f7f9; border-color: #d5d9df; }
 .vs-goal { border: 1px solid #e3e6eb; border-radius: 10px; padding: 10px 12px; background: #fbfcfe; }
@@ -412,7 +417,19 @@ def build(s: Studio | None = None) -> None:
 
     def show(key: str, section: int | None = None) -> None:
         """Opens a workflow page (and, on the products page, one of its panels)."""
+        import time as _t
+        t0 = _t.perf_counter()
+        try:
+            _show(key, section)
+        finally:
+            from . import connection
+            connection.log_page_time(key, _t.perf_counter() - t0)
+
+    def _show(key: str, section: int | None = None) -> None:
+        entering = panels.value != key
         panels.set_value(key)
+        if entering:                                       # v0.22.18: a layer opens with an empty log window
+            wiz.get(f"{key}_clearlog", lambda: None)()
         wiz.get(f"{key}_refresh", lambda: None)()
         if key == "pipe" and "go" in wiz:
             wiz["go"](wiz["cur"]() if section is None else section, from_nav=True)
@@ -516,9 +533,7 @@ def build(s: Studio | None = None) -> None:
     if getattr(s, "goto", None):                       # a choice on the start page: open its step after the reload
         _k, s.goto = s.goto, None
         if _k == "_next":
-            _st = workflow_status(s)
-            _k = next((k for _, k, *_ in FLOW if k in ("project", "global", "station", "pipe") and not _st[k][0]),
-                      "results")
+            _k = first_step_key(s)
         ui.timer(0.2, lambda: wiz["show"](_k), once=True)
 
 
@@ -689,7 +704,9 @@ def page_estimate(out_root, key: str, days: int | None, nothing_to_do: bool = Fa
 
 
 def done_state_card(state: dict, use_label: str, on_use, on_run, mark: str) -> None:
-    """v0.22.3: what is already there before a Run (donecheck.py): green = done, amber = run advised."""
+    """v0.22.3: what is already there before a Run (donecheck.py): green = done, amber = run advised.
+    v0.22.18: information only - it describes what an EARLIER run left in the results folder; its choices (Run /
+    Use it) are the buttons in the Run row of the page (one row, all disabled while the layer runs)."""
     v = state.get("verdict")
     if v in (None, "none"):
         return
@@ -700,19 +717,21 @@ def done_state_card(state: dict, use_label: str, on_use, on_run, mark: str) -> N
         with ui.row().classes("items-center gap-2 no-wrap"):
             ui.icon("task_alt" if good else "report_problem", size="26px").classes(
                 "text-positive" if good else "text-warning")
-            ui.label(state["title"]).classes("text-base font-bold " + ("text-positive" if good else "text-amber-800")
-                                             ).mark(mark + "_title")
+            ui.label("Earlier result in the results folder: " + state["title"]).classes(
+                "text-base font-bold " + ("text-positive" if good else "text-amber-800")).mark(mark + "_title")
+        ui.label("This box is about the results an EARLIER run left in the folder - not about the run you start "
+                 "now (its progress appears in the log below). " +
+                 (f"Choose in the row of the Run button: 'Use it' ({use_label}) or Run again." if good else
+                  "A new run is advised for the reason below: press Run.")).classes("text-xs text-gray-600")
         for ln in state.get("lines", [])[:8]:
             ui.label(ln).classes("text-xs text-gray-700 break-all")
-        with ui.row().classes("gap-2 mt-1"):
-            if good:
-                ui.button(f"Option 1 · Use it (recommended): {use_label}", icon="arrow_forward",
-                          on_click=on_use).props("unelevated dense no-caps").mark(mark + "_use")
-                ui.button("Option 2 · Run again", icon="refresh", on_click=on_run).props(
-                    "outline dense no-caps").mark(mark + "_again")
-            else:
-                ui.button("Run (recommended)", icon="play_arrow", on_click=on_run).props(
-                    "unelevated dense no-caps").mark(mark + "_run")
+
+
+def use_button(label: str, on_click, mark: str):
+    """v0.22.18: 'Use it' next to the Run button (shown when the earlier result is good)."""
+    b = ui.button(f"Use it: {label}", icon="arrow_forward", on_click=on_click).props("outline no-caps").mark(mark)
+    b.set_visibility(False)
+    return b
 
 
 def ask_if_done(state: dict, what: str, use_label: str, on_use, run_coro, host) -> bool:
@@ -752,6 +771,11 @@ def done_banner(title: str, ok: bool, summary: str, report: str = "", next_label
         ui.label("COMPLETE" if ok else "FINISHED WITH PROBLEMS - see the log").classes(
             "text-xl font-semibold tracking-wide")
         ui.label(summary).classes("text-base text-gray-700 mt-2 break-all").style("max-width: 640px")
+        if check:                                      # v0.22.19: the run's codes in the short message too
+            from .. import problemcodes
+            cc = problemcodes.label(check).get("codes") or []
+            if cc:
+                ui.label("Codes: " + " · ".join(cc)).classes("text-base font-semibold").mark("done_codes")
         if check:                                      # problems / errors / skipped + confidence score, in bold
             from .. import runcheck
             ui.html(runcheck.box_html(check)).classes("text-left w-full").style("max-width: 760px").mark(
@@ -850,6 +874,13 @@ def next_step(show, key: str, label: str, check=None, s=None, own: str = "") -> 
 
 
 # ===================================================================== start page: the three layers in order
+def first_step_key(s) -> str:
+    """The page that 'Go to its steps' / Continue opens: the first step not done yet among 1-4; when all are done,
+    4 · VTEC products (its step list) - not 6 Results (v0.22.8: the user expected the steps, got the file browser)."""
+    st = workflow_status(s)
+    return next((k for _, k, *_ in FLOW if k in ("project", "global", "station", "pipe") and not st[k][0]), "pipe")
+
+
 def _home(s: Studio, wiz: dict) -> None:
     """v0.22.1 start page: the welcome with the three choices - 1 New station, 2 Continue with an existing station
     (the list opens here, with Back), 3 Start clean - then the state of the current project and its six steps. Always
@@ -903,8 +934,10 @@ def _home(s: Studio, wiz: dict) -> None:
         ui.navigate.reload()
 
     def go_steps():
-        st = workflow_status(s)
-        k = next((k for _, k, *_ in FLOW if k in ("project", "global", "station", "pipe") and not st[k][0]), "results")
+        k = first_step_key(s)
+        if k == "pipe" and all(workflow_status(s)[x][0] for x in ("project", "global", "station", "pipe")):
+            ui.notify("Every step of this project is done: here are its 4 · VTEC products (each step: 1 use it / "
+                      "2 run again). The files are in 6 · Results.", type="info", multi_line=True)
         wiz["show"](k)
 
     def set_view(v):
@@ -1154,6 +1187,7 @@ def _global(s: Studio, wiz: dict) -> None:
         with ui.row().classes("gap-3 mt-2 items-center"):
             go_btn = ui.button("Run 2 · Global data", icon="play_arrow", on_click=lambda: ask_run()).props(
                 "unelevated no-caps size=md").mark("global_build")
+            g_use = use_button("Next 3 · Station check", lambda: to_station(), "global_use")
             stop_btn = ui.button("Stop", icon="stop", on_click=lambda: st["cancel"] and st["cancel"].set()).props(
                 "flat no-caps color=negative")
             stop_btn.set_visibility(False)
@@ -1168,7 +1202,7 @@ def _global(s: Studio, wiz: dict) -> None:
         bar = ui.linear_progress(value=0, show_value=False).props("rounded size=8px")
         bar.set_visibility(False)
         msg = ui.label("").classes("text-sm text-gray-600")
-        log = ui.log(max_lines=400).classes("w-full h-40 text-xs")
+        log = ui.log(max_lines=400).classes("w-full h-40 text-xs").mark("global_logwin")
         log.set_visibility(False)
     stat_box = ui.column().classes("w-full gap-4")
     dlg_host = ui.element("div")                       # dialogs and the done banner live here (never cleared)
@@ -1265,18 +1299,11 @@ def _global(s: Studio, wiz: dict) -> None:
                 ui.label(f"{item}: no file for DOY {d} of this project's days" +
                          ("" if item == "GPS navigation" else " (information; the station's own GIM folder is used "
                           "by 4 · VTEC products)" if item.startswith("GIM") else "")).classes("text-xs text-gray-600")
-            with ui.row().classes("gap-3 mt-2"):
-                if good:
-                    ui.button("Option 1 · Use it (recommended): Next 3 · Station check", icon="arrow_forward",
-                              on_click=to_station).props("unelevated no-caps").mark("global_use")
-                    ui.button("Option 2 · Run again (update)", icon="refresh",
-                              on_click=lambda: run_again_dialog(rc)).props("outline no-caps").mark("global_again")
-                else:
-                    ui.button("Option 1 · Run 2 · Global data (recommended)", icon="play_arrow",
-                              on_click=lambda: run_again_dialog(rc)).props("unelevated no-caps").mark(
-                        "global_again")
-                    ui.button("Option 2 · Use it as it is: Next 3 · Station check", icon="arrow_forward",
-                              on_click=to_station).props("outline no-caps").mark("global_use")
+            ui.label("This box is about the results an EARLIER run left in the folder, not about a run you start "
+                     "now. Choose with the buttons in the row of 'Run 2 · Global data' further down: " +
+                     ("'Use it' (recommended) or Run (it asks before running again)." if good else
+                      "Run (recommended) or 'Use it' as it is.")).classes("text-xs text-gray-600")
+            g_use.set_visibility(True)
 
     def open_report():
         f = out_dir() / f"global_{int(yr.value or 2024)}_report.html"
@@ -1301,6 +1328,7 @@ def _global(s: Studio, wiz: dict) -> None:
         show_folder()
         stat_box.clear()
         reuse_box.clear()
+        g_use.set_visibility(False)
         if not s.r.output_root:
             with stat_box:
                 ui.label("Choose the results folder in Project (1.2) first.").classes("vs-hint")
@@ -1340,10 +1368,23 @@ def _global(s: Studio, wiz: dict) -> None:
         bar.value = st["frac"]
         msg.text = st["msg"]
         go_btn.set_enabled(not st["busy"] and not s.busy_layer())
+        g_use.set_enabled(not st["busy"] and not s.busy_layer())
+        reuse_box.set_visibility(not st["busy"])           # v0.22.18: the earlier result is hidden while it runs
         while st["seen"] < len(st["lines"]):
             log.push(st["lines"][st["seen"]])
             st["seen"] += 1
     ui.timer(0.5, tick)
+
+    def clear_log():
+        """v0.22.18: opening the page shows an empty log (the earlier one stays in global_log.txt - Log button)."""
+        if st["busy"] or s.busy_layer() == "global":
+            return
+        log.clear()
+        log.set_visibility(False)
+        st["lines"], st["seen"], st["msg"], st["frac"] = [], 0, "", 0.0
+        msg.text = ""
+        bar.set_visibility(False)
+    wiz["global_clearlog"] = clear_log
 
     async def build_():
         if st["busy"]:
@@ -1444,6 +1485,7 @@ def _station(s: Studio, wiz: dict) -> None:
         with ui.row().classes("gap-3 mt-2 items-center"):
             go_btn = ui.button("Run 3 · Station check", icon="play_arrow", on_click=lambda: ask_run()).props(
                 "unelevated no-caps size=md").mark("station_build")
+            s_use = use_button("Next 4 · VTEC products", lambda: wiz["show"]("pipe"), "station_use")
             stop_btn = ui.button("Stop", icon="stop", on_click=lambda: st["cancel"] and st["cancel"].set()).props(
                 "flat no-caps color=negative")
             stop_btn.set_visibility(False)
@@ -1456,7 +1498,7 @@ def _station(s: Studio, wiz: dict) -> None:
         bar = ui.linear_progress(value=0, show_value=False).props("rounded size=8px")
         bar.set_visibility(False)
         msg = ui.label("").classes("text-sm text-gray-600")
-        log = ui.log(max_lines=400).classes("w-full h-40 text-xs")
+        log = ui.log(max_lines=400).classes("w-full h-40 text-xs").mark("station_logwin")
         log.set_visibility(False)
     stat_box = ui.column().classes("w-full gap-4")
 
@@ -1496,6 +1538,7 @@ def _station(s: Studio, wiz: dict) -> None:
         stt = done_state()
         with s_done:
             done_state_card(stt, "Next: 4 · VTEC products", lambda: wiz["show"]("pipe"), ask_again, "station_done")
+        s_use.set_visibility(stt.get("verdict") == "good")
         n = len(stt.get("todo", [])) if stt.get("verdict") not in (None, "none") else len(chosen_days() or [])
         set_est(s_est, *page_estimate(s.r.output_root, "station", n or None, stt.get("verdict") == "good"))
 
@@ -1531,12 +1574,25 @@ def _station(s: Studio, wiz: dict) -> None:
         bar.value = st["frac"]
         msg.text = st["msg"]
         go_btn.set_enabled(not st["busy"] and not s.busy_layer())
+        s_use.set_enabled(not st["busy"] and not s.busy_layer())
+        s_done.set_visibility(not st["busy"])              # v0.22.18: the earlier result is hidden while it runs
         while st["seen"] < len(st["lines"]):
             log.push(st["lines"][st["seen"]])
             st["seen"] += 1
     ui.timer(0.5, tick)
 
-    async def build_():
+    def clear_log():
+        """v0.22.18: opening the page shows an empty log (the earlier one stays in station_log.txt - Log button)."""
+        if st["busy"] or s.busy_layer() == "station":
+            return
+        log.clear()
+        log.set_visibility(False)
+        st["lines"], st["seen"], st["msg"], st["frac"] = [], 0, "", 0.0
+        msg.text = ""
+        bar.set_visibility(False)
+    wiz["station_clearlog"] = clear_log
+
+    async def build_(confirmed: bool = False):
         if st["busy"]:
             return
         if not (s.r.output_root and s.r.site and s.r.data_root):
@@ -1558,6 +1614,34 @@ def _station(s: Studio, wiz: dict) -> None:
         if s.busy_layer():
             ui.notify(f"{s.LAYER[s.busy_layer()]} is running - wait until it is complete", type="warning")
             return
+        if not confirmed:                              # v0.22.14: other settings than the station check already there
+            from .. import confchange
+            from nicegui import background_tasks
+            sroot0 = sp.root(o.results, o.site, o.year)
+            try:
+                changes = confchange.station_conflict(o, sroot0)
+            except Exception:                          # noqa: BLE001 - never block a run on this check
+                changes = []
+            if changes:
+                async def again():
+                    with dlg_host:
+                        await build_(True)
+
+                def keep(_name):
+                    try:
+                        kept = confchange.keep_station_copy(sroot0)
+                        ui.notify(f"Earlier station check kept in {kept}", type="positive", multi_line=True)
+                    except Exception as e:             # noqa: BLE001
+                        ui.notify(f"could not keep a copy ({e}) - nothing was run", type="negative", multi_line=True)
+                        return
+                    background_tasks.create(again())
+                conflict_dialog(dlg_host, f"3 · Station check {o.site.upper()} {o.year}: other settings", changes,
+                                "Keep a copy of the earlier results, then run",
+                                f"The station check has one folder per station and year ({sroot0}). 'Keep a copy' "
+                                f"saves its report, tables, figures and log in {sroot0.name}_kept_<date_time> next to "
+                                "it; the per-day scans are shared and reused.", keep,
+                                lambda: background_tasks.create(again()))
+                return
         s.set_busy("station")
         st.update(busy=True, frac=0.0, msg="starting", lines=[], seen=0, cancel=threading.Event())
         log.clear()
@@ -1652,6 +1736,10 @@ def _storm(s: Studio, wiz: dict, panels) -> None:
         st_host = ui.element("div")
         with ui.row().classes("gap-3 items-center"):
             go_btn = ui.button("Run storm analysis", icon="bolt", on_click=lambda: ask_storm()).props("unelevated no-caps")
+            st_use = use_button("show its results", lambda: show_existing(options()), "storm_use")
+            storm_stop = ui.button("Stop", icon="stop", on_click=lambda: st.get("cancel") and st["cancel"].set()).props(
+                "flat no-caps color=negative").mark("storm_stop")              # v0.22.13
+            storm_stop.set_visibility(False)
             log_button(lambda: _storm_log(), "storm_logbtn")
             prep_btn = ui.button("Prepare these days (VTEC products)", icon="playlist_add",
                                  on_click=lambda: prepare()).props("flat no-caps")
@@ -1670,10 +1758,21 @@ def _storm(s: Studio, wiz: dict, panels) -> None:
             return None
 
     def stick():
+        st_use.set_enabled(not st["busy"] and not s.busy_layer())
+        st_done.set_visibility(not st["busy"])             # v0.22.18: the earlier result is hidden while it runs
         while slines["seen"] < len(slines["lines"]):
             slog.push(slines["lines"][slines["seen"]])
             slines["seen"] += 1
     ui.timer(0.5, stick)
+
+    def clear_log():
+        """v0.22.18: opening the page shows an empty log (each analysis keeps its storm_log.txt - Log button)."""
+        if st["busy"] or s.busy_layer() == "storm":
+            return
+        slog.clear()
+        slog.push("the progress of the storm analysis appears here (also saved as storm_log.txt in the storm folder)")
+        slines["lines"], slines["seen"] = [], 0
+    wiz["storm_clearlog"] = clear_log
 
     def options():
         try:
@@ -1751,6 +1850,7 @@ def _storm(s: Studio, wiz: dict, panels) -> None:
         stt = storm_state(o)
         with st_done:
             done_state_card(stt, "show its results below", lambda: show_existing(o), lambda: ask_now(), "storm_done")
+        st_use.set_visibility(stt.get("verdict") == "good")
         nwin = (o.days_before + o.days_after + 1) if o else None
         set_est(st_est, *page_estimate(s.r.output_root, "storm", nwin, False))
 
@@ -1832,9 +1932,14 @@ def _storm(s: Studio, wiz: dict, panels) -> None:
         if s.busy_layer():
             ui.notify(f"{s.LAYER[s.busy_layer()]} is running - wait until it is complete", type="warning")
             return
+        import threading
         s.set_busy("storm")
         st["busy"] = True
+        st["cancel"] = threading.Event()
         go_btn.set_enabled(False)
+        storm_stop.set_visibility(True)
+        slog.clear()                                   # v0.22.13: a new analysis starts with an empty log window
+        slines["lines"], slines["seen"] = [], 0
         spin.clear()
         with spin:
             ui.spinner(size="md")
@@ -1843,6 +1948,7 @@ def _storm(s: Studio, wiz: dict, panels) -> None:
                                f"- results {folder_sel.value}")
         lines = slines["lines"]
 
+        @stop_check(st["cancel"])
         def say(m):
             lines.append(f"{datetime.now():%H:%M:%S}  {m}")
             msg.text = str(m)[:120]
@@ -1853,16 +1959,29 @@ def _storm(s: Studio, wiz: dict, panels) -> None:
             summ = await run.io_bound(stm.analyse, Path(folder_sel.value), s.r.site, o, None, say, station)
             sysres.record(s.r.output_root, "storm", len(summ.get("window_doys") or [1]), time.time() - t_0,
                           smp.stop(), s.r.site.upper())                       # v0.22.3: estimate
+        except StopRequested:
+            smp.stop()
+            lines.append(f"{datetime.now():%H:%M:%S}  STOPPED by you - the storm analysis was not finished")
+            spin.clear()
+            with spin:
+                ui.label("Storm analysis stopped by you.").classes("text-amber-800")
+            st["busy"] = False
+            storm_stop.set_visibility(False)
+            s.set_busy("")
+            refresh()
+            return
         except Exception as e:
             lines.append(f"{datetime.now():%H:%M:%S}  STOPPED: {type(e).__name__}: {e}")
             spin.clear()
             with spin:
                 ui.label(f"Storm analysis failed: {e} - see the log below and storm_log.txt").classes("text-red-700")
             st["busy"] = False
+            storm_stop.set_visibility(False)
             s.set_busy("")
             refresh()
             return
         st["busy"] = False
+        storm_stop.set_visibility(False)
         s.set_busy("")
         spin.clear()
         show(summ)
@@ -1924,6 +2043,20 @@ def _storm(s: Studio, wiz: dict, panels) -> None:
                         "yaxis": {"title": "VTEC (TECU)"}, "yaxis2": {"title": "ROTI (TECU/min)", "overlaying": "y",
                                                                       "side": "right", "showgrid": False},
                         "xaxis": {"title": "UTC"}}, "config": {"displaylogo": False}}).classes("w-full")
+            except Exception:
+                pass
+            try:                                       # v0.22.20: second panel - VTEC and ROTI (left) with Kp (right)
+                import pandas as pd
+                from .. import storm as _storm
+                S = pd.read_csv(out / "storm_5min.csv")
+                kf = out / "kp_3h.csv"
+                K = pd.read_csv(kf) if kf.exists() else _storm.kp_window(S.time_utc.iloc[0], S.time_utc.iloc[-1],
+                                                                          online=False)
+                with ui.element("div").classes("vs-card"):
+                    ui.label("Interactive: VTEC and ROTI (left axes) with Kp (right axis, 3-h bars) - zoom with the "
+                             "mouse, double-click to reset" + ("" if K is not None and len(K) else
+                                                               " · Kp not available for this window")).classes("vs-hint")
+                    ui.plotly(_storm.vtec_roti_kp_figure(S, K)).classes("w-full").mark("storm_vrk_panel")
             except Exception:
                 pass
             for f in figio.previews(out, "ST"):
@@ -2032,6 +2165,95 @@ def globe_figure(res: dict, zoom: bool = False) -> dict:
     return {"data": data, "layout": layout,
             "config": {"topojsonURL": "/vs-topojson/", "displaylogo": False, "scrollZoom": True,
                        "modeBarButtonsToRemove": ["select2d", "lasso2d", "toImage"]}}
+
+
+def conflict_dialog(host, title: str, changes: list[str], keep_label: str, keep_hint: str, on_keep, on_replace,
+                    name_value: str | None = None):
+    """v0.22.14: the same station and days were computed with other settings - ask before mixing or replacing.
+    on_keep(name) for 4 (name of the new results folder) or on_keep(None) for 3."""
+    with host:
+        with ui.dialog() as dlg, ui.card().classes("w-[720px]").mark("conflict_dialog"):
+            with ui.row().classes("items-center gap-2"):
+                ui.icon("call_split", size="26px").classes("text-amber-700")
+                ui.label(title).classes("text-lg font-semibold")
+            ui.label("Results for this station and these days already exist, made with other settings:").classes(
+                "text-sm")
+            ui.html("<ul style='margin:4px 0 4px 18px'>" + "".join(f"<li>{_esc(c)}</li>" for c in changes[:12])
+                    + (f"<li>… and {len(changes) - 12} more</li>" if len(changes) > 12 else "") + "</ul>").classes(
+                "text-sm")
+            ui.label("To avoid mixing the two configurations, keep the earlier results (recommended) or replace "
+                     "them.").classes("text-sm text-gray-700")
+            nm = None
+            if name_value is not None:
+                nm = ui.input("Name of the new results folder (added to the folder name)", value=name_value).props(
+                    "outlined dense").classes("w-80").mark("conflict_name")
+            ui.label(keep_hint).classes("text-xs text-gray-500")
+
+            def keep():
+                v = (nm.value or "").strip() if nm is not None else None
+                if nm is not None and not v:
+                    ui.notify("Give a name for the new results folder", type="warning")
+                    return
+                dlg.close()
+                on_keep(v)
+
+            def replace():
+                dlg.close()
+                on_replace()
+            with ui.row().classes("w-full justify-end gap-2 mt-2"):
+                ui.button("Cancel", on_click=dlg.close).props("flat no-caps")
+                ui.button("Replace the earlier results", icon="sync", on_click=replace).props(
+                    "flat no-caps color=negative").mark("conflict_replace")
+                ui.button(keep_label, icon="call_split", on_click=keep).props("unelevated no-caps").mark(
+                    "conflict_keep")
+        dlg.open()
+
+
+class StopRequested(BaseException):
+    """v0.22.13: raised from a progress callback when the user pressed Stop (storm analysis, extract). A
+    BaseException, so the 'never spoil the analysis' handlers inside the analysis do not swallow it."""
+
+
+def stop_check(ev):
+    """A callback wrapper: raise StopRequested at the next message once ev is set."""
+    def wrap(fn):
+        def inner(*a, **k):
+            if ev is not None and ev.is_set():
+                raise StopRequested("stopped by you")
+            return fn(*a, **k)
+        return inner
+    return wrap
+
+
+SYS_ICON = {"G": ("GPS", "#1e5a8a"), "R": ("GLONASS", "#a12622"), "E": ("Galileo", "#1f8a70"), "C": ("BeiDou", "#8a5300")}
+
+
+def set_systems(s, v: str) -> None:
+    """v0.22.13: the satellite systems of the calibration ('G', 'R', 'GR'), chosen with the tick boxes of
+    Project 1.1 part 4 (stored in the processing parameters, as before)."""
+    from .. import params as prm
+    (s.r.step_options.get("P3_01_C2") or {}).pop("systems", None)        # v0.5 kept it as a step option
+    p = {**(s.r.params or {}), "systems": v}
+    eff = prm.effective(SimpleNamespace(params=p, step_options={}))
+    s.r.params = {kk: eff[kk] for kk in p if kk in eff and eff[kk] != prm.DEFAULTS[kk]}
+
+
+def systems_verdict(code: str, ticked: bool, sv: dict | None, nav: dict, nd: int) -> tuple[str, str]:
+    """(colour, text) of one satellite system on the Project page."""
+    if code not in "GR":
+        return "grey", "processing comes in a later version"
+    if not ticked:
+        return "grey", "not ticked - not used in the calculation"
+    if sv is None:
+        return "grey", "checking the files …"
+    seen = sv["per_sys"].get(code, {}).get("days", 0)
+    if sv["read"] and not seen:
+        return "red", "not in the observation files - nothing to compute with this system"
+    if nav.get(code, 0) == 0:
+        return "red", "no navigation file for it on the chosen days"
+    if seen < sv["read"] or nav.get(code, 0) < nd:
+        return "amber", "ready on part of the days"
+    return "green", "ready to continue"
 
 
 def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> None:
@@ -2298,16 +2520,18 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
                 dates = s.r.dates()
             except ValueError:
                 dates = []
-            rows, colour, verdict = datascan.requirements(sc, dates)
+            from .. import params as prm
+            rows, colour, verdict = datascan.requirements(sc, dates, prm.effective(s.r)["systems"])
             bg = {"green": "#e6f4ea", "amber": "#fff4e0", "red": "#fdecea", "grey": "#f1f3f5"}[colour]
             fg = {"green": "#1e6b34", "amber": "#8a5300", "red": "#a12622", "grey": "#4b5563"}[colour]
             stc = {"ok": "#1e6b34", "partial": "#8a5300", "missing": "#a12622", "not readable": "#a12622"}
             lev = {"mandatory": "#a12622", "mandatory for GLONASS": "#a12622", "recommended": "#8a5300"}
             with req_box:
                 ui.label("4 · What VTEC needs, and what your folder has for the chosen days").classes("vs-sub mt-2")
+                systems_block(sc, dates)
                 body = "".join(
                     f"<tr><td><b>{_esc(n.item)}</b></td><td style='color:{lev.get(n.level, '#4b5563')}'>{_esc(n.level)}"
-                    f"</td><td style='color:{stc.get(n.status, '#4b5563') if n.level not in ('optional', 'not needed') else '#4b5563'};"
+                    f"</td><td style='color:{stc.get(n.status, '#4b5563') if n.level != 'optional' and not n.level.startswith('not needed') else '#4b5563'};"
                     f"font-weight:600'>{_esc(n.status)}"
                     + (f" ({n.found}/{n.total})" if n.total else "") + f"</td><td style='font-size:12px'>{_esc(n.why)}"
                     + (f"<br><span style='color:#a12622'>{_esc(n.note)}</span>" if n.note else "") + "</td></tr>"
@@ -2316,6 +2540,114 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
                         "<th>used for</th></tr>" + body + "</table>").classes("w-full")
                 ui.html(f"<div style='background:{bg};color:{fg};padding:8px 12px;border-radius:6px;font-weight:600'>"
                         f"{_esc(verdict)}</div>").classes("w-full").mark("data_verdict")
+
+        # v0.22.13: satellite systems - tick boxes, a count of what the observation files hold, locked during a run
+        sys_st = {"key": None, "res": None, "busy": False, "boxes": [], "lock": None}
+
+        async def survey(sc, dates, key, n):
+            from .. import syscount
+            sys_st["busy"] = True
+            try:
+                res = await run.io_bound(syscount.survey, sc, dates, n)
+            except Exception as e:                         # noqa: BLE001
+                res = {"sampled": 0, "with_obs": 0, "read": 0, "errors": [str(e)], "per_sys": {}}
+            sys_st["busy"] = False
+            if sys_st["key"] == key:
+                sys_st["res"] = res
+                ref_req()
+
+        def systems_block(sc, dates):
+            from .. import params as prm, syscount
+            from nicegui import background_tasks
+            cur = prm.effective(s.r)["systems"]
+            key = (id(sc), tuple(dates))
+            if key != sys_st["key"]:
+                sys_st.update(key=key, res=None)
+                if dates:
+                    background_tasks.create(survey(sc, dates, key, 12))
+            sv = sys_st["res"]
+            nav = syscount.nav_days(sc, dates)
+            nd = len(set(dates))
+            busy = bool(s.busy_layer())
+
+            def tick(code, on):
+                if s.busy_layer():
+                    ui.notify(f"{s.LAYER.get(s.busy_layer())} is running - the satellite systems can be changed when "
+                              "it has finished or is stopped.", type="warning", multi_line=True)
+                    ref_req()
+                    return
+                now = set(prm.effective(s.r)["systems"])
+                now = (now | {code}) if on else (now - {code})
+                v = "".join(c for c in "GR" if c in now)
+                if not v:
+                    ui.notify("Keep at least one satellite system ticked.", type="warning")
+                    ref_req()
+                    return
+                set_systems(s, v)
+                changed()
+            sys_st["boxes"] = []
+            with ui.element("div").classes("vs-step w-full").mark("sys_block"):
+                with ui.row().classes("items-center gap-2"):
+                    ui.icon("satellite_alt", size="22px").classes("text-primary")
+                    ui.label("Satellite systems used in the calculation").classes("font-semibold")
+                    if sys_st["busy"] or (dates and sv is None):
+                        ui.spinner(size="sm")
+                        ui.label("reading the observation files …").classes("text-xs text-gray-500")
+                with ui.row().classes("w-full gap-3 mt-1 items-stretch"):
+                    for code in "GREC":
+                        name, col = SYS_ICON[code]
+                        ticked = code in cur
+                        colour, verdict_ = systems_verdict(code, ticked, sv, nav, nd)
+                        fg = {"green": "#1e6b34", "amber": "#8a5300", "red": "#a12622", "grey": "#6b7280"}[colour]
+                        active = code in "GR"
+                        with ui.element("div").classes("vs-syscard").style(
+                                f"border-color:{col if ticked else '#d1d5db'};opacity:{1 if active else .55}"):
+                            with ui.row().classes("items-center gap-2 no-wrap"):
+                                ui.icon("satellite_alt", size="26px").style(f"color:{col}")
+                                cb = ui.checkbox(name, value=ticked, on_change=lambda e, c=code: tick(c, e.value)
+                                                 ).mark(f"sys_{code}")
+                                cb.set_enabled(active and not busy)
+                                if active:
+                                    sys_st["boxes"].append(cb)
+                            if sv is not None and sv["read"]:
+                                ps = sv["per_sys"].get(code)
+                                ui.label((f"observed on {ps['days']} of {sv['read']} checked days · "
+                                          f"{ps['min']}-{ps['max']} satellites (median {ps['med']})") if ps else
+                                         f"not observed (0 of {sv['read']} checked days)").classes("text-xs")
+                            if active:
+                                ui.label(f"navigation files: {nav.get(code, 0)} of {nd} chosen days").classes("text-xs")
+                            ui.label(verdict_).classes("text-xs font-semibold").style(f"color:{fg}")
+                if sv is not None:
+                    more = (f"Checked {sv['read']} of the {sv['with_obs']} chosen days with an observation file"
+                            + (" (spread over the period)" if sv["sampled"] < sv["with_obs"] else "") + ".")
+                    with ui.row().classes("items-center gap-2"):
+                        ui.label(more).classes("text-xs text-gray-500")
+                        if sv["sampled"] < sv["with_obs"]:
+                            def all_days(sc=sc, dates=dates, key=key):
+                                sys_st["res"] = None
+                                background_tasks.create(survey(sc, dates, key, len(dates)))
+                                ref_req()
+                            ui.button("Check every chosen day", icon="fact_check", on_click=all_days).props(
+                                "flat dense no-caps").mark("sys_all_days")
+                    for e_ in sv["errors"][:3]:
+                        ui.label("not readable: " + e_).classes("text-xs text-red-700")
+                ui.label("Only the ticked systems are used, in every step (M0, M3, M4, E4, receiver DCB, figures). "
+                         "GPS + GLONASS together is the full calculation; one system alone gives a product from that "
+                         "system only. Changing the ticks after products exist makes 4 · VTEC products compute again "
+                         "(shown in 4.7 before you run). The ticks are locked while a run is going on. Galileo and "
+                         "BeiDou are counted but not processed yet.").classes("text-xs text-gray-500")
+                lk = ui.label("Locked: a run is going on - stop it or wait until it has finished to change the "
+                              "systems.").classes("text-xs text-amber-800 font-medium").mark("sys_locked")
+                lk.set_visibility(busy)
+                sys_st["lock"] = lk
+
+        def sys_lock_tick():
+            busy = bool(s.busy_layer())
+            for cb in sys_st["boxes"]:
+                cb.set_enabled(not busy)
+            if sys_st["lock"] is not None:
+                sys_st["lock"].set_visibility(busy)
+        ui.timer(1.0, sys_lock_tick)
 
         def use_found():
             sc = s.scan
@@ -2563,12 +2895,50 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
             mark("s2", "ok" if ok else "warn")
         refreshers.append(ref2)
 
+    def _n_days():
+        try:
+            return len(s.r.dates())
+        except (ValueError, AttributeError):
+            return 0
+
+    def short_notice(box, mark_):
+        """v0.22.24: what a short period cannot give (4.1 and 4.7); empty for 31 days or more."""
+        from .. import shortperiod as _sp
+        box.clear()
+        lines = _sp.notice_lines(_n_days())
+        box.set_visibility(bool(lines))
+        if lines:
+            with box:
+                with ui.row().classes("items-center gap-2"):
+                    ui.icon("info", size="20px").classes("text-amber-800")
+                    ui.label(lines[0]).classes("font-medium text-amber-900 text-sm")
+                for ln in lines[1:]:
+                    ui.label(ln.strip()).classes("text-xs text-amber-900")
+                cur = str((s.r.step_options.get("P3_01_C2") or {}).get("ref_days_around", "0") or "0")
+
+                def set_ref(v):
+                    s.r.step_options.setdefault("P3_01_C2", {})["ref_days_around"] = v
+                    s.remember()
+                    for f_ in refreshers:
+                        try:
+                            f_()
+                        except Exception:                    # noqa: BLE001 - a refresh never stops the page
+                            pass
+                with ui.row().classes("items-center gap-2 mt-1"):
+                    ui.label("Reference days for M4 (processed, no product):").classes("text-xs text-amber-900")
+                    tg = ui.toggle({"0": "off", "15": "+-15 days", "30": "+-30 days"}, value=cur,
+                                   on_change=lambda e: set_ref(e.value)).props("dense no-caps size=sm")
+                    tg.mark(f"{mark_}_ref")
+
     # ---------------------------------------------------------------- 3
     sec3 = Section(3, "s3", "Analyses", "What is always computed (lock), then choose by goal. The detailed list "
                                         "below holds every analysis and its options.")
     sec3.disp = "4.1"
     secs.append(sec3)
     with sec3:
+        sp_box3 = ui.column().classes("w-full gap-0 rounded-lg px-4 py-2 bg-amber-50").mark("short_notice_41")
+        refreshers.append(lambda: short_notice(sp_box3, "short_notice_41"))
+        short_notice(sp_box3, "short_notice_41")
         with ui.row().classes("w-full items-center gap-3"):
             flt = ui.input(placeholder="Search analyses ...").props("outlined dense clearable").classes("w-72")
             shown = {x.kind for x in s.cat.steps.values() if not x.moved}
@@ -2784,12 +3154,21 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
                             continue
                         ui.label(st.title).classes("text-sm font-medium text-gray-700")
                         with ui.row().classes("gap-1"):
+                            from .. import shortperiod as _sp
+                            nd_ = _n_days()
                             for f in st.figures:
                                 on = f.id in s.r.figures
-                                ui.chip(f"{f.id} · {f.title}", icon="check" if on else "add",
-                                        color="primary" if on else "grey-2", text_color="white" if on else "grey-9",
-                                        on_click=lambda fid=f.id: (_toggle(s.r.figures, fid, fid not in s.r.figures),
-                                                                   changed()))
+                                few = nd_ and not _sp.fig_ok(f.id, nd_)      # v0.22.24: needs more days
+                                ch = ui.chip(f"{f.id} · {f.title}" + (f" (needs >= {_sp.fig_min(f.id)} days)" if few else ""),
+                                             icon="check" if on else "add",
+                                             color=("grey-4" if few else "primary") if on else "grey-2",
+                                             text_color=("grey-8" if few else "white") if on else ("grey-6" if few else "grey-9"),
+                                             on_click=lambda fid=f.id: (_toggle(s.r.figures, fid, fid not in s.r.figures),
+                                                                        changed()))
+                                if few:
+                                    ch.tooltip(f"Not drawn for this period: it shows days through the period and "
+                                               f"needs >= {_sp.fig_min(f.id)} days (the period has {nd_}); its table / "
+                                               "CSV is still written. Stays ticked for longer periods.").mark(f"fig_few_{f.id}")
         refreshers.append(ref4)
 
     # ---------------------------------------------------------------- 5
@@ -2891,10 +3270,11 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
                             "slant-to-vertical factor. (The 350-km PyTECGg geometry stays as it is.)")
                 with ui.element("div").classes("vs-step w-full"):
                     with ui.row().classes("w-full items-center no-wrap gap-4"):
-                        ui.toggle({"GR": "GPS + GLONASS", "G": "GPS", "R": "GLONASS"}, value=p["systems"],
-                                  on_change=lambda e: setp("systems", e.value)).props("no-caps unelevated")
-                        row("Satellite systems in the calibration", "GPS and GLONASS in this version. Galileo and BeiDou "
-                            "(RINEX 3 files) come in a later version.")
+                        ui.label({"GR": "GPS + GLONASS", "G": "GPS only", "R": "GLONASS only"}.get(
+                            p["systems"], p["systems"])).classes("text-base font-semibold w-48").mark("sys_44")
+                        row("Satellite systems in the calibration", "chosen with the tick boxes in 1 Project, "
+                            "1.1 part 4 (what VTEC needs), where the observation files are counted per system. "
+                            "Galileo and BeiDou come in a later version.")
                 with ui.element("div").classes("vs-step w-full"):
                     with ui.row().classes("w-full items-center no-wrap gap-4"):
                         ui.number("E4 minimum satellites", value=p["e4_min_sats"], min=3, max=15, step=1,
@@ -2982,7 +3362,8 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
                     mark("s6", "todo")
                     ui.label("Not checked yet – press the button.").classes("vs-hint")
                     return
-                n_need, n_found = sum(x.needed for x in s.status), sum(x.found for x in s.status)
+                req = [x for x in s.status if not getattr(x, "optional", False)]
+                n_need, n_found = sum(x.needed for x in req), sum(x.found for x in req)
                 ok = s.data_ok()
                 sec6.status.text = f"{n_found} of {n_need} files found"
                 mark("s6", "ok" if ok else "warn")
@@ -2992,8 +3373,10 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
                     ui.label(f"All {n_need} files found – ready to run." if ok else
                              f"{n_need - n_found} of {n_need} files missing – see the red rows.").classes("font-medium")
                 for x in s.status:
-                    state = "complete" if x.complete else ("folder not found" if not x.folder_exists else "missing")
-                    color = "positive" if x.complete else "negative"
+                    opt_ = getattr(x, "optional", False)            # v0.22.26: reference days
+                    state = ("optional" if opt_ and x.found < x.needed else "complete" if x.complete else
+                             "folder not found" if not x.folder_exists else "missing")
+                    color = "grey-7" if opt_ and x.found < x.needed else "positive" if x.complete else "negative"
                     with ui.row().classes("vs-step w-full items-center no-wrap gap-4"):
                         with ui.column().classes("gap-0 w-72"):
                             ui.label(x.label).classes("font-medium text-sm")
@@ -3005,10 +3388,12 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
                         ui.badge(state, color=color).classes("px-2")
                         with ui.column().classes("gap-0 flex-grow min-w-0"):
                             if x.missing:
-                                ui.label(f"missing ({len(x.missing)}): " + datacheck.compact(x.missing, 12)).classes(
-                                    "text-xs text-red-700").mark(f"missing_{x.id}")
+                                ui.label((f"not found ({len(x.missing)}, skipped by the run): " if getattr(x, "optional", False)
+                                          else f"missing ({len(x.missing)}): ") + datacheck.compact(x.missing, 12)).classes(
+                                    "text-xs " + ("text-gray-600" if getattr(x, "optional", False) else "text-red-700")
+                                ).mark(f"missing_{x.id}")
                             ui.label(x.folder).classes("text-xs text-gray-500 truncate").tooltip(x.folder)
-                    if x.missing:                            # v0.21.11: what the missing days change
+                    if x.missing and not getattr(x, "optional", False):   # v0.21.11: what the missing days change
                         with ui.expansion(f"What the {len(x.missing)} missing files change - {x.label}",
                                           icon="info").classes("w-full text-sm").mark(f"impact_{x.id}"):
                             ui.markdown(datacheck.impact_markdown(x, s.cat, s.plan(), s.r.figures))
@@ -3067,6 +3452,9 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
     sec8.disp = "4.7"
     secs.append(sec8)
     with sec8:
+        sp_box8 = ui.column().classes("w-full gap-0 rounded-lg px-4 py-2 bg-amber-50").mark("short_notice_47")
+        refreshers.append(lambda: short_notice(sp_box8, "short_notice_47"))
+        short_notice(sp_box8, "short_notice_47")
         stats = ui.grid(columns=5).classes("w-full gap-3")
         plan_box = ui.column().classes("w-full gap-2")
         ui.checkbox("Recompute everything (ignore all saved results for this run)",
@@ -3078,7 +3466,8 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
         with ui.row().classes("items-center gap-3"):
             run_btn = ui.button("Run 4 · VTEC products", icon="play_arrow", on_click=lambda: ask_run()).props(
                 "size=lg unelevated no-caps").classes("px-8").mark("run")
-            cancel_btn = ui.button("Cancel", icon="stop", color="negative",
+            p_use = use_button("Next 5 · Storm analysis", lambda: wiz["show"]("storm"), "products_use")
+            cancel_btn = ui.button("Stop", icon="stop", color="negative",
                                    on_click=lambda: s.state.ctx and s.state.ctx.cancel.set()).props("flat no-caps")
             log_button(lambda: _period_log(s), "run_log")
             res_btn = ui.button("Open the results", icon="folder_open", on_click=show_results).props("flat no-caps")
@@ -3101,7 +3490,7 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
         p_host = ui.element("div")
         prog = ui.linear_progress(value=0, show_value=False).props("rounded size=10px").classes("w-full")
         prog_lbl = ui.label().classes("text-sm")
-        logv = ui.log(max_lines=500).classes("w-full h-72 vs-console p-3")
+        logv = ui.log(max_lines=500).classes("w-full h-72 vs-console p-3").mark("run_logwin")
         ACT = {"reuse": ("reuse", "#1f8a70"), "compute": ("compute", "#1e5a8a"), "recompute": ("recompute", "#c77700"),
                "skip": ("skip", "#9ca3af")}
 
@@ -3131,6 +3520,7 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
             with p_done:
                 done_state_card(s.done_state, "Next: 5 · Storm analysis / 6 · Results", lambda: wiz["show"]("storm"),
                                 lambda: do_run(), "products_done")
+            p_use.set_visibility((s.done_state or {}).get("verdict") == "good")
             set_est(p_est, *_sr.estimate_line(P.minutes, P.peak_mb or None, P.measured_here))
             stats.clear()
             with stats:
@@ -3172,6 +3562,8 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
             lock_lbl.text = "A run is in progress." if s.state.running else ""
             lock.set_visibility(s.state.running)
             run_btn.set_enabled(not s.busy_layer() and s.n_days() > 0)
+            p_use.set_enabled(not s.busy_layer())
+            p_done.set_visibility(not s.state.running)          # v0.22.18: the earlier result is hidden while it runs
             cancel_btn.set_visibility(s.state.running)
             res_btn.set_visibility(bool(s.state.ctx) and not s.state.running)
             sec8.status.text = "running …" if s.state.running else ""
@@ -3180,15 +3572,57 @@ def _pipeline(s: Studio, chip: ui.label, nav: dict, wiz: dict, show_results) -> 
         refreshers.append(ref_run)
 
         shown = {"n": 0}
+        if s.state.ctx is not None and not s.state.running:     # v0.22.13: an earlier run's log is not shown again
+            shown["n"] = len(s.state.ctx._log)                  # (it stays in its run_log.txt - Log button)
+
+        def clear_log():
+            """v0.22.18: opening 4 · VTEC products shows an empty log unless it is running (run_log.txt keeps it)."""
+            if s.state.running or s.busy_layer() == "pipe":
+                return
+            logv.clear()
+            shown["n"] = len(s.state.ctx._log) if s.state.ctx is not None else 0
+            prog.value = 0
+            prog_lbl.text = ""
+        wiz["pipe_clearlog"] = clear_log
 
         async def _run_now():
-            do_run()
+            checked_run()
 
         def ask_run():
             st_ = getattr(s, "done_state", None) or {}
             if not ask_if_done(st_, "4 · VTEC products", "Next: 5 · Storm analysis", lambda: wiz["show"]("storm"),
                                _run_now, p_host):
+                checked_run()
+
+        def checked_run():
+            """v0.22.14: the same days computed before with other settings -> keep (new folder) / replace / cancel."""
+            from .. import confchange
+            try:
+                out = Path(s.r.output_root or ".").expanduser()
+                ys = sorted({d.year for d in s.r.dates()})
+                folders = [wsp.period_root(out, s.r.site, y, wsp.doys_of(s.r, y), s.r.run_name) for y in ys]
+                changes = []
+                for f in folders:
+                    changes += [c for c in confchange.products_conflict(s.r, f) if c not in changes]
+            except Exception:                              # noqa: BLE001 - never block a run on this check
+                changes, folders = [], []
+            if not changes:
                 do_run()
+                return
+
+            def keep(name):
+                s.r.run_name = wsp.safe_name(name)
+                s.remember()
+                ui.notify(f"This run goes to a results folder of its own: …_{s.r.run_name} (the earlier results stay "
+                          "unchanged).", type="info", multi_line=True)
+                do_run()
+            base = folders[0]
+            conflict_dialog(p_host, "4 · VTEC products: other settings for the same days", changes,
+                            "Keep the earlier results: new results folder",
+                            f"The new folder will be {base.name}_<name>. Its daily processing is kept separately "
+                            "when the satellite systems or a physical parameter differ, so the earlier folder keeps "
+                            "its own days. The name can also be set in 4.6 (run name).", keep, do_run,
+                            confchange.suggest_name(s.r, out, base))
 
         def do_run():
             if s.busy_layer():
@@ -3600,6 +4034,9 @@ def _extract_panel(s: Studio) -> None:
         tsc = ui.toggle({"UTC": "UTC", "GPST": "GPS time"}, value="UTC").props("no-caps unelevated dense")
     with ui.row().classes("items-center gap-3"):
         go = ui.button("Make the extract", icon="content_cut").props("unelevated no-caps").mark("ext_go")
+        ext_stop = ui.button("Stop", icon="stop", on_click=lambda: st.get("cancel") and st["cancel"].set()).props(
+            "flat no-caps color=negative").mark("ext_stop")                  # v0.22.13
+        ext_stop.set_visibility(False)
         opn = ui.button("Open folder", icon="folder_open").props("flat no-caps")
         opn.set_visibility(False)
     bar = ui.linear_progress(value=0, show_value=False).props("rounded size=8px")
@@ -3655,17 +4092,24 @@ def _extract_panel(s: Studio) -> None:
     async def run_it():
         if st["busy"] or not src.value:
             return
-        st.update(busy=True, frac=0.0, msg="starting", lines=[], seen=0)
+        import threading
+        st.update(busy=True, frac=0.0, msg="starting", lines=[], seen=0, cancel=threading.Event())
         log.clear()
         log.set_visibility(True)
         bar.set_visibility(True)
         go.set_enabled(False)
+        ext_stop.set_visibility(True)
 
+        @stop_check(st["cancel"])
         def prog(f, m=""):
             st["frac"], st["msg"] = f, m
+
+        @stop_check(st["cancel"])
+        def say(line):
+            st["lines"].append(line)
         try:
             out = await run.io_bound(ex.extract, src.value, a.value, b.value, f_fig.value, f_csv.value, sat.value,
-                                     f_day.value, tsc.value, st["lines"].append, prog, None, f_ana.value)
+                                     f_day.value, tsc.value, say, prog, st["cancel"], f_ana.value)
             st["msg"] = "done"
             opn.on_click(lambda: _open(out))
             opn.set_visibility(True)
@@ -3674,10 +4118,15 @@ def _extract_panel(s: Studio) -> None:
             n_t = len(list((out / "TABLES").rglob("*.csv*"))) if (out / "TABLES").exists() else 0
             done_banner("Extract of a period", True, f"{n_f} figure files, {n_c} CSV files, {n_t} tables in {out}",
                         "", "", None)
+        except StopRequested:
+            st["msg"] = "stopped by you - the extract is not complete"
+            st["lines"].append(st["msg"])
+            ui.notify(st["msg"], type="warning")
         except Exception as e:
             st["msg"] = f"stopped: {type(e).__name__}: {e}"
             ui.notify(st["msg"], type="warning", multi_line=True)
         st["busy"] = False
+        ext_stop.set_visibility(False)
         go.set_enabled(True)
         list_done()
 
@@ -3780,10 +4229,11 @@ def _results_browser(s: Studio, wiz: dict) -> None:
                 shown += 1
                 if shown > 120:
                     break
-                with ui.element("div").classes("vs-fig"):
-                    ui.image(_thumb(f)).classes("w-full h-40 cursor-pointer").props("fit=contain").on(
+                with ui.element("div").classes("vs-fig"):        # v0.22.12: one large figure per row, in order
+                    ui.image(_thumb(f, BIG)).classes("vs-figimg cursor-pointer").props("fit=contain").on(
                         "click", lambda f=f: _open(f))
                     with ui.row().classes("items-center gap-2 mt-1 no-wrap"):
+                        ui.label(f"Figure {shown}").classes("vs-fignum")
                         ui.label(fid).classes("vs-pid")
                         ui.label(lay).classes("text-xs text-gray-500")
                     ui.label(title).classes("text-sm")
@@ -3830,18 +4280,22 @@ def _results_browser(s: Studio, wiz: dict) -> None:
     wiz["results_refresh"] = ref_all
 
 
-def _thumb(f: Path) -> Path:
-    """A small copy of a figure for the Results browser (kept in ~/.vtecstudio_thumbs, remade when the figure changes)."""
+BIG = (1800, 1800)          # v0.22.12: Results figures are shown one per row, large
+
+
+def _thumb(f: Path, size: tuple = (640, 420)) -> Path:
+    """A copy of a figure for the Results browser (kept in ~/.vtecstudio_thumbs, remade when the figure or the size
+    changes). v0.22.12: the Figures tab asks for BIG copies (one figure per row)."""
     import hashlib
     d = Path.home() / ".vtecstudio_thumbs"
     try:
         st = f.stat()
-        t = d / (hashlib.md5(f"{f}|{st.st_mtime_ns}".encode()).hexdigest() + ".jpg")
+        t = d / (hashlib.md5(f"{f}|{st.st_mtime_ns}|{size[0]}x{size[1]}".encode()).hexdigest() + ".jpg")
         if not t.exists():
             from PIL import Image
             d.mkdir(exist_ok=True)
             with Image.open(f) as im:
-                im.thumbnail((640, 420))
+                im.thumbnail(size)
                 im.convert("RGB").save(t, "JPEG", quality=82)
         return t
     except Exception:
@@ -3981,12 +4435,18 @@ def _results(s: Studio, wiz: dict) -> None:
                                           on_click=lambda r=r: _open(r)).props("flat dense no-caps")
                     figs = figio.previews(o / "FIGURES")
                     if figs:
-                        with ui.row().classes("gap-3 mt-2"):
-                            for f in figs[:40]:
-                                with ui.column().classes("gap-0 items-center"):
-                                    ui.image(img_url(f)).classes("w-72 rounded-lg border cursor-pointer").on(
-                                        "click", lambda f=f: _open(f))
-                                    ui.label(f.stem.split("_P")[0]).classes("text-xs text-gray-600")
+                        from . import guide
+                        with ui.element("div").classes("vs-figgrid mt-2"):   # v0.22.12: one large figure per row
+                            for k, f in enumerate(figs[:40], 1):
+                                fid, title = guide.fig_title(f.name, s.cat)
+                                with ui.element("div").classes("vs-fig"):
+                                    ui.image(img_url(f)).classes("vs-figimg rounded-lg cursor-pointer").props(
+                                        "fit=contain").on("click", lambda f=f: _open(f))
+                                    with ui.row().classes("items-center gap-2 mt-1 no-wrap"):
+                                        ui.label(f"Figure {k}").classes("vs-fignum")
+                                        ui.label(fid).classes("vs-pid")
+                                        ui.label(f.stem.split("_P")[0]).classes("text-xs text-gray-600")
+                                    ui.label(title).classes("vs-figcap")
                     if runs:
                         with ui.expansion(f"Runs of this folder ({len(runs)})", icon="history").classes("w-full"):
                             for rd in runs[:30]:
