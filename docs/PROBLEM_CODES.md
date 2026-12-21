@@ -67,7 +67,7 @@ deals with it and says so · `info` = a message to read, nothing wrong · `open`
 | DAT-04 | A day taken from the wrong station | another station's files in the same folder | handled | one station per data folder | 14 |
 | DAT-05 | "Station is not an IGS station" for a code you know | letter O for digit 0 (KIRO / KIR0), or non-IGS station | fixed v0.21.14 ("Did you mean KIR0?", NGL list) | choosing the data folder always works | 18 |
 | DAT-06 | `N of M days have no observation file (DOY ...)` | days missing at the source | info (v0.22.9: not counted in the score) | nothing; or add the files | 38 |
-| DAT-07 | `L2.1 gaps inside the day` / summary part 4 `not supported by data hh:mm-hh:mm` (SOD3 DOY 109, 110, 309, 310) | receiver or file outages inside a day | info (v0.22.3); label fix v0.22.8 | nothing: VEq left empty there, never extrapolated | 29, 34 |
+| DAT-07 | `L2.1 gaps inside the day` / summary part 4 `not supported by data hh:mm-hh:mm` (SOD3 DOY 109, 110, 309, 310); log `README and level terms: mean (VEq - GIM) without the hours that have no data: ...` | receiver or file outages inside a day | info (v0.22.3); label fix v0.22.8; v0.22.27: the README / level-term / daily-summary offsets no longer include the extrapolated hours (NYAL 2024: +4.22 -> about +1.9) | nothing: VEq left empty there, never extrapolated | 29, 34, 59 |
 | DAT-08 | Times of older data off by a few seconds in UT | GPS - UTC was 18 s everywhere | fixed v0.22.8 (leap-second table) | - | 36 |
 | DAT-09 | Station without GLONASS: `KeyError: 'GmR_veq_rms_mslm'`, 15 steps skipped (COTE 2014) | GPS-only data | fixed v0.22.10 (note "GPS only") | - | 39 |
 | DAT-10 | Satellite systems chosen without knowing what the files hold | no count of the systems in the files | fixed v0.22.13 (tick boxes with a count) | tick what the files hold | 43 |
@@ -80,7 +80,7 @@ deals with it and says so · `info` = a message to read, nothing wrong · `open`
 | Code | What you see | Cause | Status | What to do | OG |
 |---|---|---|---|---|---|
 | MEM-01 | ROTI step out of memory | full year at once | fixed v0.21.2 | 16 GB RAM recommended | 11 |
-| MEM-02 | `MemoryError`, `ParserError ... out of memory`, step ends with code `3221225477`, `!! OUT OF MEMORY ... Restarting the step` (ONS1 2024) | no free RAM | handled v0.22.3 (restart up to 3 times, finished days kept) | close other programs; run again | 27 |
+| MEM-02 | `MemoryError`, `ParserError ... out of memory`, step ends with code `3221225477`, `!! OUT OF MEMORY ... Restarting the step` (ONS1 2024); a step that finished with out-of-memory lines is listed under ERRORS (at most 84; NYAL 2024 P3_05_C2 was capped at 64 before v0.22.27) | no free RAM (NYAL: 1.7 GB of 15.8 GB free at the start) | handled v0.22.3 (restart up to 3 times, finished days kept); v0.22.27 score | close other programs, restart the app before a long run; run again (only the affected steps run) | 27, 61 |
 | MEM-03 | `NOT ENOUGH FREE RAM: close other programs first` next to Run (SOD3: 0.9 GB free of 7.8) | little free RAM at the start | info | close programs before long runs | - |
 | MEM-04 | Long silence before a step ends | big inputs (4.5 check of a year, P3_03_S ~20 min, ROTI figures) | info | wait; the log shows progress | 15 |
 | MEM-05 | L2.1 reads 366 days in 4 h (SOD3, 30-s RINEX 3) | pure-Python CRINEX scan | open (N2 speed) | wait once; later runs use the cache | - |
@@ -216,6 +216,7 @@ deals with it and says so · `info` = a message to read, nothing wrong · `open`
 | STO-03 | Quiet days or Kp not available | NET-02 / NET-03 | handled | - |
 | STO-04 | Smooth models empty in hours without data | DAT-07 | info | 29 |
 | STO-05 | "no quiet day available: dVTEC is not computed (...)" | all candidates flagged, incomplete or not processed - the reason is in the line | give quiet days yourself, or fix the flags (52) | info | 52 |
+| STO-06 | Every storm window day "missing" with "the export (P3_03_C1) did not write them" (MET3 2023: the 2024 folder stayed selected) | the results folder of another year was selected | fixed v0.22.27 (the folder follows the storm date; "this results folder (...) holds 2024, the storm window is in 2023: choose ...") | 60 |
 
 ## RES - 6 · Results and files
 
@@ -254,6 +255,10 @@ deals with it and says so · `info` = a message to read, nothing wrong · `open`
 | | | | | | | 55 | ERR-15, NOTE-14 |
 | | | | | | | 56 | NOTE-15, NOTE-16, NOTE-17 |
 | | | | | | | 57 | NOTE-18 |
+| | | | | | | 58 | NOTE-18 |
+| | | | | | | 59 | DAT-07 |
+| | | | | | | 60 | STO-06 |
+| | | | | | | 61 | MEM-02 |
 
 New problems get the next free code of their group; this file, the Operating guide (section 7) and the README
 troubleshooting table are updated in the same version.

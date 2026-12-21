@@ -446,8 +446,14 @@ def products(root, results: dict, cat=None, n_days: int | None = None, extra: li
         probs.append(e4)
         if E4_CAP < (cap or 101):
             cap, capwhy = E4_CAP, f"at most {E4_CAP} because E4 itself is implausible"
-    probs += list(extra or [])                       # problems reported by the steps (e.g. station position not found)
-    if extra:
+    from . import sysres as _sr                      # v0.22.27 (NYAL 2024): out of memory inside a step that finished
+    oom = [x for x in (extra or []) if _sr.out_of_memory(x)]  # = a part not computed (error, at most 84), not a
+    for x in oom:                                    # wrong result (the 64 cap is for a wrong station frame)
+        sid = str(x).split(":", 1)[0].strip()
+        errs.append(f"{str(x).rstrip('.')} - the step finished without these parts -> {if_accepted(sid, results, cat)}")
+    frame = [x for x in (extra or []) if x not in oom]
+    probs += frame                                   # problems reported by the steps (e.g. station position not found)
+    if frame:
         if 64 < (cap or 101):                        # results with a wrong station frame: at most LOW
             cap, capwhy = 64, "at most 64 because a step reported a problem of its own"
     probs += [f"not run: {x}" for x in na]

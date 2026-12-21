@@ -1789,7 +1789,18 @@ def _storm(s: Studio, wiz: dict, panels) -> None:
         return sorted([p for p in out.glob(f"{s.r.site.upper()}_*_DOY*") if (p / "outputs" / "FINAL").is_dir()],
                       reverse=True) if out.exists() else []
 
+    sel_state: dict = {"key": None}
+
     def refresh(*_):
+        if sel_state.get("inside"):                  # v0.22.27: the folder set below calls refresh again
+            return
+        sel_state["inside"] = True
+        try:
+            _refresh()
+        finally:
+            sel_state["inside"] = False
+
+    def _refresh():
         o = options()
         cov_box.clear()
         fs = folders()
@@ -1804,9 +1815,19 @@ def _storm(s: Studio, wiz: dict, panels) -> None:
         folder_sel.options = {str(f): f.name + ("" if f not in info else
                               ("  - covers the storm window" if not info[f]["missing"] else
                                f"  - {len(info[f]['missing'])} window days missing")) for f in fs}
-        if best is not None and folder_sel.value not in folder_sel.options:
+        # v0.22.27 (MET3 2023): when the storm date or window changes, the folder follows it (the folder of an
+        # earlier choice, e.g. the 2024 run, stayed selected for a 2023 storm); a folder the user picks stays.
+        key = (o.storm_date, o.days_before, o.days_after) if o else None
+        moved = key != sel_state.get("key")
+        sel_state["key"] = key
+        cur = Path(folder_sel.value) if folder_sel.value else None
+        gone = folder_sel.value not in folder_sel.options
+        if best is not None and (gone or (moved and cur in info and (info[cur]["missing"] or info[cur]["no_e4"]))):
             folder_sel.value = str(best)
-        elif folder_sel.value not in folder_sel.options:
+        elif o and fs and (gone or (moved and cur is not None and not stm.folder_holds(cur, o))):
+            same = [f for f in fs if stm.folder_holds(f, o)]
+            folder_sel.value = str(same[0] if same else fs[0])
+        elif gone:
             folder_sel.value = str(fs[0]) if fs else None
         folder_sel.update()
         with cov_box:

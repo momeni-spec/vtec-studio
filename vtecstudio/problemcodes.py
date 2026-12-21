@@ -26,6 +26,8 @@ RULES = [
     ("any", r"with fewer than \d+ days the flags are not scored", "NOTE-17"),
     ("any", r"M4 was rebuilt without the corrupt arcs", "NOTE-13"),
     ("any", r"no quiet day available", "STO-05"),
+    ("any", r"this results folder \(.*\) holds \d{4}, the storm window is in", "STO-06"),
+    ("any", r"mean \(VEq - GIM\) without the hours that have no data|mean offsets \(VEq - GIM\) in the README", "DAT-07"),
     ("any", r"levelled-share flag ADAPTED", "NOTE-12"),
     # station check
     ("any", r"L2\.5 STOPPED|^L2\.5: the same error|the same error on DOY", "STA-01"),

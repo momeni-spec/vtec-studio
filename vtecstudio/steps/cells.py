@@ -469,6 +469,8 @@ def mask_veq_gaps(ctx) -> list:
     if out:
         ctx.log("VEq left empty where the day has no observations (no extrapolation of the daily fit): "
                 + ", ".join(f"DOY {d:03d} {n * 5 // 60} h {n * 5 % 60:02d} min" for d, n in out))
+    from .. import gapfix                     # v0.22.27 (NYAL 2024): offsets / README without the emptied hours
+    gapfix.run(ctx)
     return out
 
 

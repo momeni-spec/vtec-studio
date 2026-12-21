@@ -3,6 +3,12 @@
 All notable changes to VTEC Studio. Versions follow 0.MINOR.PATCH until the 1.0 release. Details of each
 version (problems found, cause, fix) are in [docs/OPERATING_GUIDE.md](docs/OPERATING_GUIDE.md), section 7 and 10.
 
+## v0.22.27 - 2026-12-21
+
+- Product offsets without the hours that have no data (problem 59, NYAL 2024): after the VEq is emptied where a day has no observations, in_span = 0 there and the daily offsets (VEq - GIM), the day statistics of the daily summary and mean_offset / sd / p05 / p95 of the level terms are recomputed from the FINAL files; the README gets the new "mean (VEq - GIM)" values (NYAL M4 MSLM +4.22 -> about +1.9) and a line saying so. The level term L (used in sdtot) is unchanged. Folders made by v0.22.26 are corrected on the next run of 4
+- Storm analysis (problem 60, MET3 2023): the Results-folder box follows the storm date (a folder of the storm's year that covers the window); the reason names a folder of another year (STO-06) instead of "the export did not write them"
+- Score (problem 61, NYAL 2024): out of memory inside a step that finished is an ERROR with "If you accept: you miss ..." (at most 84), no longer the 64 cap meant for a wrong station frame
+
 ## v0.22.26 - 2026-12-18
 
 - Reference days around a short period (plan step B2; problem 58): option `ref_days_around` of P3_01_C2 (off / +-15 / +-30 days; a switch also in the short-period notice of 4.1 and 4.7). The days are processed into the daily cache with the same settings and used for the M4 bias reference only (via B1) - no product, no figure, no flag of the period; 4.5 lists their observation files as an optional row that never blocks the run

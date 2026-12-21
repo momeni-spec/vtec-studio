@@ -627,6 +627,29 @@ def roti_settings_note(folder: Path, opt: StormOptions) -> str:
             "from these; the VTEC values are the same files")
 
 
+def folder_period(folder: Path):
+    """(year, first doy, last doy) from a period folder name <SITE>_<year>_DOY<a>-<b>[_name]; None if not such a name."""
+    import re as _re
+    m = _re.search(r"_(\d{4})_DOY(\d{3})-(\d{3})", Path(folder).name)
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else None
+
+
+def same_year_folders(root: Path, site: str, year: int) -> list:
+    """Period folders of this station and year that hold a final product."""
+    try:
+        return sorted(p for p in Path(root).glob(f"{site.upper()}_{year}_DOY*") if (p / "outputs" / "FINAL").is_dir())
+    except OSError:
+        return []
+
+
+def folder_holds(folder: Path, opt: StormOptions) -> bool:
+    """v0.22.27: does the folder's period (name) contain the storm date? Folders without a period name: True."""
+    fp = folder_period(folder)
+    if fp is None:
+        return True
+    return fp[0] == opt.storm_date.year and fp[1] <= doy_of(opt.storm_date) <= fp[2]
+
+
 def missing_reason(folder: Path, site: str, opt: StormOptions, missing) -> str:
     """v0.22.3 (ONS1 2024: every storm said 'missing' and nothing more): why storm-window days have no product here,
     and what to do."""
@@ -635,6 +658,13 @@ def missing_reason(folder: Path, site: str, opt: StormOptions, missing) -> str:
     missing = sorted(int(d) for d in missing)
     if not missing:
         return ""
+    y = opt.storm_date.year                          # v0.22.27 (MET3 2023): a folder of another year
+    fy = folder_period(folder)
+    if fy and fy[0] != y:
+        return (f"this results folder ({folder.name}) holds {fy[0]}, the storm window is in {y}: choose a results "
+                f"folder of {y} above" + (f" ({', '.join(f.name for f in same_year_folders(folder.parent, site, y))})"
+                                          if same_year_folders(folder.parent, site, y) else
+                                          f", or run 4 · VTEC products for {y} first"))
     import re as _re
     m = _re.search(r"_DOY(\d{3})-(\d{3})", folder.name)
     if m and any(d < int(m.group(1)) or d > int(m.group(2)) for d in missing):
