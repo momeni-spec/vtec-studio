@@ -7,9 +7,9 @@
 [![Licence: GPL v3](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue.svg)](LICENSE)
 ![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey.svg)
-![Version](https://img.shields.io/badge/version-0.22.6-green.svg)
+![Version](https://img.shields.io/badge/version-0.22.27-green.svg)
 ![GNSS](https://img.shields.io/badge/GNSS-GPS%20%2B%20GLONASS-orange.svg)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25136542.svg)](https://doi.org/10.5281/zenodo.25136542)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25488941.svg)](https://doi.org/10.5281/zenodo.25488941)
 [![Tests](https://github.com/momeni-spec/vtec-studio/actions/workflows/tests.yml/badge.svg)](https://github.com/momeni-spec/vtec-studio/actions/workflows/tests.yml)
 
 <img src="docs/images/start_page.png" alt="VTEC Studio start page" width="820">
@@ -266,8 +266,9 @@ cleared); the application runs them unchanged.
 ## Citing VTEC Studio
 
 If you use VTEC Studio in your research, please cite it. GitHub shows a **"Cite this repository"** button built from
-[`CITATION.cff`](CITATION.cff). Each release has its own DOI on Zenodo; v0.22.6:
-**[10.5281/zenodo.25136542](https://doi.org/10.5281/zenodo.25136542)**. The Zenodo record also gives a DOI for
+[`CITATION.cff`](CITATION.cff). Each release has its own DOI on Zenodo; v0.22.27 (latest):
+**[10.5281/zenodo.25488941](https://doi.org/10.5281/zenodo.25488941)**; v0.22.6 (first public release):
+[10.5281/zenodo.25136542](https://doi.org/10.5281/zenodo.25136542). The Zenodo record also gives a DOI for
 *all versions*.
 
 ```bibtex
@@ -275,8 +276,8 @@ If you use VTEC Studio in your research, please cite it. GitHub shows a **"Cite 
   author  = {Momeni, Mahdi},
   title   = {{VTEC Studio}: calibrated ionospheric TEC from any GNSS station},
   year    = {2026},
-  version = {0.22.6},
-  doi     = {10.5281/zenodo.25136542},
+  version = {0.22.27},
+  doi     = {10.5281/zenodo.25488941},
   url     = {https://github.com/momeni-spec/vtec-studio},
   license = {GPL-3.0-or-later}
 }
